@@ -33,7 +33,8 @@ Deno.serve(async (req) => {
   }
   await db.from("email_avvisi").upsert({
     id: email.id, mittente: email.mittente, oggetto: email.oggetto, ricevuta_il: email.data,
-    html: email.html, candidati: candidati.length, offerte: righe.length,
+    // l'HTML si conserva solo se contiene annunci: le email di servizio (codici, account) non restano nel database
+    html: candidati.length ? email.html : null, candidati: candidati.length, offerte: righe.length,
   }, { onConflict: "id" });
   return new Response(JSON.stringify({ candidati: candidati.length, offerte: righe.length, nuovi }), { headers: { "Content-Type": "application/json" } });
 });
