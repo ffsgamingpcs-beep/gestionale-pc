@@ -155,9 +155,10 @@ async function mostraOfferte() {
             </div>
           </div>
           <div>
-            <div class="prezzo">${euro(a.totale)}</div>
+            <div class="prezzo">${a.totale == null ? "prezzo ?" : euro(a.totale)}</div>
+            ${a.prezzo == null ? `<div class="meta" style="text-align:right">da vedere sull'app</div>` : `
             <div class="meta" style="text-align:right">${euro(a.prezzo)} + ${a.spedizione == null ? "sped. ?" : euro(a.spedizione) + " sped."}</div>
-            <div class="sconto" style="text-align:right">−${Math.round(a.sconto_pct)}% sul riferimento</div>
+            <div class="sconto" style="text-align:right">−${Math.round(a.sconto_pct)}% sul riferimento</div>`}
           </div>
         </div>
         <div class="azioni" data-fonte="${esc(a.fonte)}" data-id="${esc(a.id_esterno)}">
@@ -266,7 +267,7 @@ function ascoltaNuoveOfferte() {
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "annunci" }, (p) => {
       const a = p.new;
       if ("Notification" in window && Notification.permission === "granted") {
-        const n = new Notification(`${euro(a.totale)} · −${Math.round(a.sconto_pct)}%`, { body: a.titolo, tag: a.fonte + a.id_esterno });
+        const n = new Notification(a.totale == null ? `${FONTI[a.fonte] ?? a.fonte}: nuovo annuncio` : `${euro(a.totale)} · −${Math.round(a.sconto_pct)}%`, { body: a.titolo, tag: a.fonte + a.id_esterno });
         n.onclick = () => window.open(a.url, "_blank");
       }
       mostraOfferte();
