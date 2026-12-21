@@ -208,6 +208,7 @@ async function cambiaStato(fonte, id, stato, annuncio) {
       prezzo_pagato: Number(String(prezzo).replace(",", ".")),
       fonte, annuncio_fonte: fonte, annuncio_id: id, condizione: annuncio.condizione,
       note: annuncio.titolo,
+      consegna: "spedito",
     });
     if (error) return alert("Errore: " + error.message);
   }
@@ -230,9 +231,10 @@ async function mostraMagazzino() {
   const liberi = lista.filter((c) => !c.pc_id);
   const valore = liberi.reduce((s, c) => s + Number(c.prezzo_pagato), 0);
   const senzaModello = liberi.filter((c) => !c.modello_id).length;
+  const inArrivo = liberi.filter((c) => c.consegna === "spedito").length;
   $("#tab-magazzino").innerHTML = `
     <div class="kpi">
-      <div class="card"><b>${liberi.length}</b><span>componenti in magazzino</span></div>
+      <div class="card"><b>${liberi.length}</b><span>componenti in magazzino${inArrivo ? `, di cui ${inArrivo} in arrivo` : ""}</span></div>
       <div class="card"><b>${euro(valore)}</b><span>valore a prezzo d'acquisto</span></div>
       <div class="card"><b>${euro(spesaDelMese())}</b><span>spesi questo mese (budget ${euro(impostazioni.budget_mensile)})</span></div>
     </div>
@@ -243,12 +245,13 @@ async function mostraMagazzino() {
         <select id="cCat">${Object.entries(CATEGORIE).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
         <input id="cMod" placeholder="Descrizione (es. RTX 4070 Asus Dual)" required style="flex:1;min-width:200px">
         <input id="cPrezzo" type="number" step="0.01" placeholder="Prezzo €" required style="width:110px">
+        <select id="cConsegna"><option value="arrivato">✅ Arrivato</option><option value="spedito">🚚 Spedito</option></select>
         <button class="b p">Aggiungi</button>
       </form>
     </div>
     ${!lista.length ? `<div class="card vuoto">Il magazzino è vuoto. Aggiungi un componente qui sopra oppure premi "L'ho comprato" su un'offerta.</div>` : `
     <table>
-      <tr><th>Categoria</th><th>Descrizione</th><th>Modello catalogo</th><th>Pagato</th><th>Data</th><th>Fonte</th><th>Testato</th></tr>
+      <tr><th>Categoria</th><th>Descrizione</th><th>Modello catalogo</th><th>Pagato</th><th>Data</th><th>Fonte</th><th>Consegna</th><th>Testato</th></tr>
       ${lista.map((c) => `<tr>
         <td>${esc(CATEGORIE[c.categoria] ?? c.categoria)}</td>
         <td>${esc(c.modello)}${c.pc_id ? ` <span class="chip">in un PC</span>` : ""}</td>
@@ -256,6 +259,9 @@ async function mostraMagazzino() {
         <td>${euro(c.prezzo_pagato)}</td>
         <td>${new Date(c.acquistato_il).toLocaleDateString("it-IT")}</td>
         <td>${esc(FONTI[c.fonte] ?? c.fonte ?? "")}</td>
+        <td><select data-consegna="${c.id}" class="${c.consegna === "spedito" ? "att" : "pos"}">
+          <option value="spedito" ${c.consegna === "spedito" ? "selected" : ""}>🚚 Spedito</option>
+          <option value="arrivato" ${c.consegna !== "spedito" ? "selected" : ""}>✅ Arrivato</option></select></td>
         <td><input type="checkbox" data-id="${c.id}" ${c.testato ? "checked" : ""}></td>
       </tr>`).join("")}
     </table>`}`;
@@ -266,13 +272,17 @@ async function mostraMagazzino() {
   $("#formComp").onsubmit = async (e) => {
     e.preventDefault();
     const { error } = await db.from("componenti").insert({
-      categoria: $("#cCat").value, modello: $("#cMod").value, prezzo_pagato: Number($("#cPrezzo").value),
+      categoria: $("#cCat").value, modello: $("#cMod").value, prezzo_pagato: Number($("#cPrezzo").value), consegna: $("#cConsegna").value,
       modello_id: $("#cModello").value ? Number($("#cModello").value) : null,
     });
     if (error) alert("Errore: " + error.message); else mostraMagazzino();
   };
   document.querySelectorAll("#tab-magazzino input[type=checkbox]").forEach((cb) =>
     cb.onchange = () => db.from("componenti").update({ testato: cb.checked }).eq("id", cb.dataset.id));
+  document.querySelectorAll("#tab-magazzino select[data-consegna]").forEach((s) => s.onchange = async () => {
+    const { error } = await db.from("componenti").update({ consegna: s.value }).eq("id", s.dataset.consegna);
+    if (error) alert("Errore: " + error.message); else mostraMagazzino();
+  });
   document.querySelectorAll("#tab-magazzino select[data-modello]").forEach((s) => s.onchange = async () => {
     const { error } = await db.from("componenti").update({ modello_id: s.value ? Number(s.value) : null }).eq("id", s.dataset.modello);
     if (error) alert("Errore: " + error.message); else mostraMagazzino();
@@ -397,7 +407,7 @@ function calcolaBuild({ modelli, magazzino, offerte, ricerche, impostazioni, opz
   return build;
 }
 
-// Divide in: pronti (tutto in magazzino), da completare (usano il magazzino), idee da zero
+// Divide in: pronti (tutto in magazzino) e da completare (usano il magazzino)
 function consigli(build, { quanti = 5 } = {}) {
   const unici = (lista) => {
     const visti = new Set();
@@ -408,7 +418,6 @@ function consigli(build, { quanti = 5 } = {}) {
   return {
     pronti: unici(build.filter((b) => b.acquisti === 0)),
     daCompletare: unici(build.filter((b) => b.acquisti > 0 && b.dalMagazzino > 0)),
-    daZero: unici(build.filter((b) => b.dalMagazzino === 0)).slice(0, 3),
   };
 }
 // === LOGICA BUILDER (fine) ===
@@ -425,18 +434,20 @@ async function mostraBuilder() {
   ]);
   B.offerte = offerte ?? []; B.pcs = pcs ?? []; B.salvate = salvate ?? [];
   B.opz = opzioniPerCategoria({ modelli, magazzino: componenti, offerte: B.offerte, ricerche });
-  const { pronti, daCompletare, daZero } = consigli(calcolaBuild({ modelli, impostazioni, opz: B.opz }));
+  const { pronti, daCompletare } = consigli(calcolaBuild({ modelli, impostazioni, opz: B.opz }));
   B.sezioni = {
     // Build predefinite: prima quelle che usano più pezzi del magazzino, poi per margine
     mie: B.salvate.map((s) => ({ ...valutaBuild(pezziDaModelli(s.pezzi ?? {}, B.opz), impostazioni), salvata: s }))
       .sort((a, b) => b.dalMagazzino - a.dalMagazzino || b.margine - a.margine),
-    pronti, daCompletare, daZero,
+    pronti, daCompletare,
   };
   disegnaBuilder();
 }
 
 function etichettaOpzione(o) {
-  if (o.tipo === "magazzino") return `📦 ${o.modello.nome} (in magazzino, ${euro(o.costo)})`;
+  if (o.tipo === "magazzino") return o.componente.consegna === "spedito"
+    ? `🚚 ${o.modello.nome} (spedito, in arrivo, ${euro(o.costo)})`
+    : `📦 ${o.modello.nome} (in magazzino, ${euro(o.costo)})`;
   if (o.tipo === "offerta") return `🔔 ${o.modello.nome} (offerta ${FONTI[o.annuncio.fonte] ?? o.annuncio.fonte}, ${euro(o.costo)})`;
   return `🔍 ${o.modello.nome} (da cercare, max ${euro(o.costo)})`;
 }
@@ -445,7 +456,7 @@ function disegnaBuilder() {
   const residuo = Number(impostazioni.budget_mensile) - spesaDelMese();
   const liberi = componenti.filter((c) => !c.pc_id);
   const senzaModello = liberi.filter((c) => !c.modello_id).length;
-  const { mie, pronti, daCompletare, daZero } = B.sezioni;
+  const { mie } = B.sezioni;
 
   const scheda = (b, sez, i) => {
     const cls = b.margine >= impostazioni.margine_minimo ? "pos" : b.margine > 0 ? "att" : "neg";
@@ -492,12 +503,11 @@ function disegnaBuilder() {
       <div class="card"><b>${B.offerte.length}</b><span>offerte da valutare</span></div>
     </div>
     ${senzaModello ? `<div class="card att">${senzaModello} pezzi del magazzino non hanno il modello del catalogo e non vengono usati. Sceglilo nella pagina Magazzino.</div>` : ""}
-    ${sezione("mie", "📋 Build predefinite", "Le tue build di riferimento, confrontate con il magazzino e le offerte di adesso. Cambia un pezzo dal menu e premi Salva modifiche.", "Nessuna build predefinita. Aggiungine una qui sotto o salva una delle proposte.")}
-    <div class="azioni"><button class="b p" id="nuovaBuild">➕ Aggiungi build predefinita</button></div>
-    <p class="meta" style="margin-top:22px">Proposte automatiche: anche qui ogni pezzo si può cambiare, e la build si può aggiungere alle predefinite.</p>
+    <p class="meta">In ogni build puoi cambiare i pezzi dal menu: prezzo, margine e compatibilità si ricalcolano subito.</p>
     ${sezione("pronti", "✅ Pronti da assemblare", "Tutti i pezzi sono già in magazzino.", "Nessun PC completo con i soli pezzi in magazzino.")}
     ${sezione("daCompletare", "🧩 Da completare", "Usano pezzi che hai già. Per gli altri: offerte trovate o modelli da cercare entro il prezzo indicato.", liberi.length ? "Nessun PC compatibile con i pezzi in magazzino." : "Il magazzino è vuoto: quando compri dei pezzi, qui vedrai come completarli.")}
-    ${sezione("daZero", "💡 Se parti da zero", "Le combinazioni con il margine più alto comprando tutto ai prezzi obiettivo o dalle offerte.", "Nessuna combinazione possibile: controlla il catalogo.")}
+    ${sezione("mie", "💡 Se parti da zero: build predefinite", "Le tue build di riferimento, confrontate con il magazzino e le offerte di adesso. Cambia un pezzo dal menu e premi Salva modifiche.", "Nessuna build predefinita. Aggiungine una qui sotto o salva una delle proposte qui sopra.")}
+    <div class="azioni"><button class="b p" id="nuovaBuild">➕ Aggiungi build predefinita</button></div>
     ${mostraPcInProgetto(B.pcs)}
     ${mostraCatalogo()}`;
 
