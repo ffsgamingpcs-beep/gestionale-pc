@@ -69,3 +69,12 @@ test("offerta più economica del prezzo obiettivo viene usata, pezzi in un PC no
   assert.equal(b.pezzi.cpu.tipo, "magazzino");
   assert.ok(daCompletare.every((x) => x.pezzi.gpu.tipo !== "magazzino"));
 });
+
+test("build modificata a mano: segnala incompatibilità e pezzi mancanti", () => {
+  const { valutaBuild } = new Function(codice + "; return { valutaBuild };")();
+  const o = (nome, costo = 10) => ({ tipo: "da_cercare", modello: modelli.find((x) => x.nome === nome), costo });
+  const b = valutaBuild({ gpu: o("RTX 3080"), cpu: o("Ryzen 7 5700X3D"), scheda_madre: o("B650 ATX"), ram: o("DDR4 32GB"), alimentatore: o("PSU 650W"), case: o("Case mATX") }, imp);
+  assert.equal(b.problemi.length, 3); // socket, memoria, formato case (650 W bastano)
+  assert.deepEqual(b.mancanti, ["ssd", "dissipatore"]);
+  assert.equal(b.costo, 60);
+});
