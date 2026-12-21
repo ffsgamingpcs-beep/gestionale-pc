@@ -58,6 +58,8 @@
   .o-offerta { color:var(--acc); border-color:var(--acc); }
   details.card summary { cursor:pointer; font-weight:600; }
   .catalogo input[type=number] { width:70px; }
+  .catalogo select { max-width:150px; }
+  .catalogo { overflow-x:auto; }
 </style>
 </head>
 <body>
@@ -254,7 +256,7 @@ async function mostraMagazzino() {
       <tr><th>Categoria</th><th>Descrizione</th><th>Modello catalogo</th><th>Pagato</th><th>Data</th><th>Fonte</th><th>Consegna</th><th>Testato</th></tr>
       ${lista.map((c) => `<tr>
         <td>${esc(CATEGORIE[c.categoria] ?? c.categoria)}</td>
-        <td>${esc(c.modello)}${c.pc_id ? ` <span class="chip">in un PC</span>` : ""}</td>
+        <td><input data-descrizione="${c.id}" value="${esc(c.modello)}" style="width:100%;min-width:160px">${c.pc_id ? ` <span class="chip">in un PC</span>` : ""}</td>
         <td><select data-modello="${c.id}" style="max-width:220px">${opzioniModelli(c.modello_id, c.categoria)}</select></td>
         <td>${euro(c.prezzo_pagato)}</td>
         <td>${new Date(c.acquistato_il).toLocaleDateString("it-IT")}</td>
@@ -279,6 +281,12 @@ async function mostraMagazzino() {
   };
   document.querySelectorAll("#tab-magazzino input[type=checkbox]").forEach((cb) =>
     cb.onchange = () => db.from("componenti").update({ testato: cb.checked }).eq("id", cb.dataset.id));
+  document.querySelectorAll("#tab-magazzino input[data-descrizione]").forEach((inp) => inp.onchange = async () => {
+    const testo = inp.value.trim();
+    if (!testo) return mostraMagazzino();
+    const { error } = await db.from("componenti").update({ modello: testo }).eq("id", inp.dataset.descrizione);
+    if (error) alert("Errore: " + error.message); else Object.assign(componenti.find((c) => String(c.id) === inp.dataset.descrizione), { modello: testo });
+  });
   document.querySelectorAll("#tab-magazzino select[data-consegna]").forEach((s) => s.onchange = async () => {
     const { error } = await db.from("componenti").update({ consegna: s.value }).eq("id", s.dataset.consegna);
     if (error) alert("Errore: " + error.message); else mostraMagazzino();
@@ -299,7 +307,7 @@ function spesaDelMese() {
 // === LOGICA BUILDER (inizio) ===
 // Funzioni pure, provate da test/builder.test.mjs
 const SLOT = ["gpu", "cpu", "scheda_madre", "ram", "ssd", "alimentatore", "case", "dissipatore"];
-const GRANDEZZA_FORMATO = { ITX: 1, mATX: 2, ATX: 3 };
+const GRANDEZZA_FORMATO = { ITX: 1, "Mini-ITX": 1, mATX: 2, "Micro-ATX": 2, ATX: 3, "E-ATX": 4 };
 
 // Alimentatore minimo: (cpu + gpu + 75 W per il resto) con il 30% di margine, arrotondato a 50 W
 function wattNecessari(cpu, gpu) {
@@ -453,6 +461,7 @@ function etichettaOpzione(o) {
 }
 
 function disegnaBuilder() {
+  const catalogoAperto = $("#tab-builder details.catalogo")?.open ?? false;
   const residuo = Number(impostazioni.budget_mensile) - spesaDelMese();
   const liberi = componenti.filter((c) => !c.pc_id);
   const senzaModello = liberi.filter((c) => !c.modello_id).length;
@@ -509,7 +518,7 @@ function disegnaBuilder() {
     ${sezione("mie", "💡 Se parti da zero: build predefinite", "Le tue build di riferimento, confrontate con il magazzino e le offerte di adesso. Cambia un pezzo dal menu e premi Salva modifiche.", "Nessuna build predefinita. Aggiungine una qui sotto o salva una delle proposte qui sopra.")}
     <div class="azioni"><button class="b p" id="nuovaBuild">➕ Aggiungi build predefinita</button></div>
     ${mostraPcInProgetto(B.pcs)}
-    ${mostraCatalogo()}`;
+    ${mostraCatalogo(catalogoAperto)}`;
 
   const buildDi = (el) => { const c = el.closest(".build"); return B.sezioni[c.dataset.sez][Number(c.dataset.i)]; };
   document.querySelectorAll("#tab-builder select[data-slot]").forEach((sel) => sel.onchange = () => {
@@ -533,6 +542,11 @@ function disegnaBuilder() {
   });
   document.querySelectorAll("#tab-builder .catalogo [data-campo]").forEach((inp) => inp.onchange = async () => {
     const id = Number(inp.closest("tr").dataset.id);
+    if (inp.value === ALTRO) {
+      const scritto = prompt("Scrivi il valore", modelli.find((m) => m.id === id)[inp.dataset.campo] ?? "")?.trim();
+      if (!scritto) return disegnaBuilder();
+      inp.add(new Option(scritto, scritto, true, true));
+    }
     const valore = inp.type === "checkbox" ? inp.checked : inp.value === "" ? null : inp.type === "number" ? Number(inp.value) : inp.value.trim();
     const { error } = await db.from("modelli").update({ [inp.dataset.campo]: valore }).eq("id", id);
     if (error) return alert("Errore: " + error.message);
@@ -544,6 +558,11 @@ function disegnaBuilder() {
     if (error) return alert("Errore: " + error.message);
     impostazioni[inp.dataset.imp] = Number(inp.value);
     mostraBuilder();
+  });
+  ["#nmSocket", "#nmMemoria", "#nmFormato"].forEach((id) => $(id).onchange = (e) => {
+    if (e.target.value !== ALTRO) return;
+    const scritto = prompt("Scrivi il valore")?.trim();
+    if (scritto) e.target.add(new Option(scritto, scritto, true, true)); else e.target.value = "";
   });
   $("#formModello").onsubmit = async (e) => {
     e.preventDefault();
@@ -603,12 +622,29 @@ function mostraPcInProgetto(pcs) {
   }).join("");
 }
 
-function mostraCatalogo() {
+// Menu a tendina per socket, memoria e formato: valori preimpostati, quelli già usati nel catalogo, e "scrivi a mano"
+const ALTRO = "__altro__";
+const PREIMPOSTATI = {
+  socket: ["AM4", "AM5", "LGA1200", "LGA1700", "LGA1851", "AM4 AM5 LGA1700", "AM4 AM5 LGA1200 LGA1700 LGA1851"],
+  memoria: ["DDR4", "DDR5"],
+  formato: ["ATX", "mATX", "ITX", "E-ATX"],
+};
+function menuSpecifica(campo, valore, categoria, attributi, vuoto = "—") {
+  const usati = modelli.filter((m) => !categoria || m.categoria === categoria || campo !== "socket").map((m) => m[campo]);
+  const multiplo = campo === "socket" && categoria && categoria !== "dissipatore";
+  const valori = [...new Set([...PREIMPOSTATI[campo], ...usati].filter((v) => v && !(multiplo && v.includes(" "))).concat(valore ? [valore] : []))];
+  return `<select ${attributi}><option value="">${vuoto}</option>` +
+    valori.map((v) => `<option value="${esc(v)}" ${v === valore ? "selected" : ""}>${esc(v)}</option>`).join("") +
+    `<option value="${ALTRO}">✏️ Scrivi a mano…</option></select>`;
+}
+
+function mostraCatalogo(catalogoAperto) {
   const num = (m, campo, w = 70) => `<input type="number" data-campo="${campo}" value="${m[campo] ?? ""}" style="width:${w}px">`;
   const txt = (m, campo, w = 90) => `<input data-campo="${campo}" value="${esc(m[campo] ?? "")}" style="width:${w}px">`;
-  return `<details class="card catalogo" style="margin-top:22px"><summary>⚙️ Catalogo modelli e regole del builder</summary>
+  const menu = (m, campo) => menuSpecifica(campo, m[campo], m.categoria, `data-campo="${campo}"`);
+  return `<details class="card catalogo" style="margin-top:22px" ${catalogoAperto ? "open" : ""}><summary>⚙️ Catalogo modelli e regole del builder</summary>
     <p class="meta">Il prezzo di vendita stimato è la somma dei "valore usato" più il ricarico. Il prezzo obiettivo "da cercare" è il prezzo max della ricerca collegata, oppure il valore usato meno 15%. Valori e consumi sono stime da correggere.
-    Socket: AM4, AM5, LGA1700, LGA1851… (per il dissipatore, più socket separati da spazio). Memoria: DDR4 o DDR5. Formato: ATX, mATX o ITX.</p>
+    Socket, memoria e formato si scelgono dal menu. Se manca quello che ti serve, scegli "✏️ Scrivi a mano…". Per un dissipatore che va su più socket, scrivili separati da uno spazio (es. AM4 AM5 LGA1700).</p>
     <div class="filtri">
       <label>Ricarico sul valore usato <input type="number" data-imp="ricarico_pc_percento" value="${impostazioni.ricarico_pc_percento}" style="width:70px"> %</label>
       <label>Margine minimo <input type="number" data-imp="margine_minimo" value="${impostazioni.margine_minimo}" style="width:80px"> €</label>
@@ -619,9 +655,9 @@ function mostraCatalogo() {
       <select id="nmCat">${SLOT.map((k) => `<option value="${k}">${CATEGORIE[k]}</option>`).join("")}</select>
       <input id="nmNome" placeholder="Nome" required style="width:180px">
       <input id="nmValore" type="number" placeholder="Valore €" required style="width:90px">
-      <input id="nmSocket" placeholder="Socket" style="width:90px">
-      <input id="nmMemoria" placeholder="DDR4/DDR5" style="width:90px">
-      <input id="nmFormato" placeholder="Formato" style="width:80px">
+      ${menuSpecifica("socket", null, null, 'id="nmSocket"', "Socket")}
+      ${menuSpecifica("memoria", null, null, 'id="nmMemoria"', "Memoria")}
+      ${menuSpecifica("formato", null, null, 'id="nmFormato"', "Formato")}
       <input id="nmConsumo" type="number" placeholder="Consumo W" style="width:100px">
       <input id="nmPotenza" type="number" placeholder="Potenza W" style="width:100px">
       <button class="b p">Aggiungi</button>
@@ -630,11 +666,11 @@ function mostraCatalogo() {
       <tr><th>Usa</th><th>Modello</th><th>Valore €</th><th>Socket</th><th>Memoria</th><th>Formato</th><th>Consumo W</th><th>Potenza W</th></tr>
       ${modelli.map((m) => `<tr data-id="${m.id}">
         <td><input type="checkbox" data-campo="attivo" ${m.attivo !== false ? "checked" : ""}></td>
-        <td>${txt(m, "nome", 200)}<div class="meta">${esc(CATEGORIE[m.categoria])}</div></td>
+        <td>${txt(m, "nome", 170)}<div class="meta">${esc(CATEGORIE[m.categoria])}</div></td>
         <td>${num(m, "valore_usato")}</td>
-        <td>${["cpu", "scheda_madre", "dissipatore"].includes(m.categoria) ? txt(m, "socket", m.categoria === "dissipatore" ? 150 : 80) : ""}</td>
-        <td>${["scheda_madre", "ram"].includes(m.categoria) ? txt(m, "memoria", 60) : ""}</td>
-        <td>${["scheda_madre", "case"].includes(m.categoria) ? txt(m, "formato", 60) : ""}</td>
+        <td>${["cpu", "scheda_madre", "dissipatore"].includes(m.categoria) ? menu(m, "socket") : ""}</td>
+        <td>${["scheda_madre", "ram"].includes(m.categoria) ? menu(m, "memoria") : ""}</td>
+        <td>${["scheda_madre", "case"].includes(m.categoria) ? menu(m, "formato") : ""}</td>
         <td>${["cpu", "gpu"].includes(m.categoria) ? num(m, "consumo_w") : ""}</td>
         <td>${m.categoria === "alimentatore" ? num(m, "potenza_w") : ""}</td>
       </tr>`).join("")}
