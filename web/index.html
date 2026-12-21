@@ -254,18 +254,19 @@ async function mostraMagazzino() {
     </div>
     ${!lista.length ? `<div class="card vuoto">Il magazzino è vuoto. Aggiungi un componente qui sopra oppure premi "L'ho comprato" su un'offerta.</div>` : `
     <table>
-      <tr><th>Categoria</th><th>Descrizione</th><th>Modello catalogo</th><th>Pagato</th><th>Data</th><th>Fonte</th><th>Consegna</th><th>Testato</th></tr>
+      <tr><th>Categoria</th><th>Descrizione</th><th>Modello catalogo</th><th>Pagato €</th><th>Data</th><th>Fonte</th><th>Consegna</th><th>Testato</th><th></th></tr>
       ${lista.map((c) => `<tr>
         <td>${esc(CATEGORIE[c.categoria] ?? c.categoria)}</td>
-        <td><input data-descrizione="${c.id}" value="${esc(c.modello)}" style="width:100%;min-width:160px">${c.pc_id ? ` <span class="chip">in un PC</span>` : ""}</td>
-        <td><select data-modello="${c.id}" style="max-width:220px">${opzioniModelli(c.modello_id, c.categoria)}</select></td>
-        <td>${euro(c.prezzo_pagato)}</td>
+        <td><input data-descrizione="${c.id}" value="${esc(c.modello)}" style="width:100%;min-width:140px">${c.pc_id ? ` <span class="chip">in un PC</span>` : ""}</td>
+        <td><select data-modello="${c.id}" style="max-width:180px">${opzioniModelli(c.modello_id)}</select></td>
+        <td><input type="number" step="0.01" data-prezzo="${c.id}" value="${c.prezzo_pagato}" style="width:80px"></td>
         <td>${new Date(c.acquistato_il).toLocaleDateString("it-IT")}</td>
         <td>${esc(FONTI[c.fonte] ?? c.fonte ?? "")}</td>
         <td><select data-consegna="${c.id}" class="${c.consegna === "spedito" ? "att" : "pos"}">
           <option value="spedito" ${c.consegna === "spedito" ? "selected" : ""}>🚚 Spedito</option>
           <option value="arrivato" ${c.consegna !== "spedito" ? "selected" : ""}>✅ Arrivato</option></select></td>
         <td><input type="checkbox" data-id="${c.id}" ${c.testato ? "checked" : ""}></td>
+        <td><button class="b" data-elimina="${c.id}" title="Elimina">🗑️</button></td>
       </tr>`).join("")}
     </table>`}`;
   $("#cModello").onchange = (e) => {
@@ -293,7 +294,21 @@ async function mostraMagazzino() {
     if (error) alert("Errore: " + error.message); else mostraMagazzino();
   });
   document.querySelectorAll("#tab-magazzino select[data-modello]").forEach((s) => s.onchange = async () => {
-    const { error } = await db.from("componenti").update({ modello_id: s.value ? Number(s.value) : null }).eq("id", s.dataset.modello);
+    // Cambiando modello cambia anche la categoria, se il modello è di un'altra categoria
+    const m = modelli.find((x) => String(x.id) === s.value);
+    const { error } = await db.from("componenti").update({ modello_id: m ? m.id : null, ...(m ? { categoria: m.categoria } : {}) }).eq("id", s.dataset.modello);
+    if (error) alert("Errore: " + error.message); else mostraMagazzino();
+  });
+  document.querySelectorAll("#tab-magazzino input[data-prezzo]").forEach((inp) => inp.onchange = async () => {
+    const prezzo = Number(String(inp.value).replace(",", "."));
+    if (!(prezzo >= 0)) return mostraMagazzino();
+    const { error } = await db.from("componenti").update({ prezzo_pagato: prezzo }).eq("id", inp.dataset.prezzo);
+    if (error) alert("Errore: " + error.message); else mostraMagazzino();
+  });
+  document.querySelectorAll("#tab-magazzino [data-elimina]").forEach((btn) => btn.onclick = async () => {
+    const c = componenti.find((x) => String(x.id) === btn.dataset.elimina);
+    if (!confirm(`Vuoi davvero eliminare "${c.modello}" dal magazzino? Non si può annullare.`)) return;
+    const { error } = await db.from("componenti").delete().eq("id", c.id);
     if (error) alert("Errore: " + error.message); else mostraMagazzino();
   });
   await mostraBuilder();
