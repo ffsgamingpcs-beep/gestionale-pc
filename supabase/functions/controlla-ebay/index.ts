@@ -1,6 +1,7 @@
 // Edge Function Supabase: cerca le offerte su eBay.it per ogni ricerca attiva
 // e salva le nuove nella tabella "annunci". Lanciata ogni 10 minuti da pg_cron.
 //
+// Chiamata solo da pg_cron con l'header x-cron-secret.
 // Segreti richiesti (supabase secrets set ...): EBAY_CLIENT_ID, EBAY_CLIENT_SECRET.
 // SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY sono forniti da Supabase.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -39,12 +40,18 @@ async function cercaEbay(token: string, r: Ricerca, imp: Impostazioni) {
   return ((await res.json()).itemSummaries ?? []).map(daEbay);
 }
 
-Deno.serve(async () => {
+Deno.serve(async (req) => {
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  // Solo pg_cron conosce questo codice (tabella "segreti_interni", leggibile solo lato server)
+  const { data: seg } = await db.from("segreti_interni").select("valore").eq("nome", "cron").single();
+  if (!seg || req.headers.get("x-cron-secret") !== seg.valore) return new Response("non autorizzato", { status: 401 });
   const { data: imp, error: e1 } = await db.from("impostazioni").select("*").eq("id", 1).single();
   const { data: ricerche, error: e2 } = await db.from("ricerche").select("*").eq("attiva", true);
   if (e1 || e2) return new Response(JSON.stringify({ errore: (e1 ?? e2)!.message }), { status: 500 });
 
+  if (!Deno.env.get("EBAY_CLIENT_ID") || !Deno.env.get("EBAY_CLIENT_SECRET")) {
+    return new Response(JSON.stringify({ errore: "chiavi eBay non ancora configurate" }), { status: 503 });
+  }
   const token = await tokenEbay();
   let nuovi = 0;
   const errori: string[] = [];
