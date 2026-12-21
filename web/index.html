@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gestionale PC</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --txt:#1c2024; --mut:#6b7280; --bd:#e3e6ea; --acc:#2563eb; --ok:#15803d; --ko:#b91c1c; --warn:#b45309; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14161a; --card:#1d2026; --txt:#e8eaed; --mut:#9aa1ab; --bd:#2d3139; --acc:#60a5fa; --ok:#4ade80; --ko:#f87171; --warn:#fbbf24; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--txt); }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; background:var(--card); border-bottom:1px solid var(--bd); position:sticky; top:0; z-index:2; flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; }
+  nav { display:flex; gap:4px; }
+  nav button { background:none; border:0; padding:8px 12px; border-radius:8px; color:var(--mut); cursor:pointer; font:inherit; }
+  nav button.on { background:var(--bg); color:var(--txt); font-weight:600; }
+  .spazio { flex:1; }
+  main { max-width:1000px; margin:0 auto; padding:20px; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:12px; padding:14px 16px; margin-bottom:10px; }
+  .riga { display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap; }
+  .riga .info { flex:1; min-width:240px; }
+  .titolo { font-weight:600; color:var(--txt); text-decoration:none; }
+  .titolo:hover { text-decoration:underline; }
+  .meta { color:var(--mut); font-size:13px; margin-top:2px; }
+  .prezzo { font-size:20px; font-weight:700; white-space:nowrap; text-align:right; }
+  .sconto { color:var(--ok); font-size:13px; font-weight:600; }
+  .chip { display:inline-block; font-size:12px; padding:2px 8px; border-radius:99px; border:1px solid var(--bd); color:var(--mut); margin-right:4px; }
+  button.b { font:inherit; font-size:13px; padding:6px 10px; border-radius:8px; border:1px solid var(--bd); background:var(--card); color:var(--txt); cursor:pointer; }
+  button.b:hover { border-color:var(--acc); }
+  button.p { background:var(--acc); color:#fff; border-color:var(--acc); }
+  .azioni { display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; }
+  .filtri { display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; align-items:center; }
+  select, input { font:inherit; padding:6px 8px; border:1px solid var(--bd); border-radius:8px; background:var(--card); color:var(--txt); }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--bd); border-radius:12px; overflow:hidden; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--bd); font-size:14px; }
+  th { color:var(--mut); font-weight:600; font-size:12px; text-transform:uppercase; letter-spacing:.03em; }
+  td input[type=number] { width:80px; }
+  .vuoto { text-align:center; color:var(--mut); padding:40px; }
+  #login { max-width:340px; margin:12vh auto; }
+  #login input { width:100%; margin-bottom:10px; }
+  .err { color:var(--ko); font-size:13px; min-height:18px; }
+  .kpi { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; margin-bottom:16px; }
+  .kpi .card { margin:0; }
+  .kpi b { display:block; font-size:22px; }
+  .kpi span { color:var(--mut); font-size:13px; }
+  .stato-comprato { border-left:4px solid var(--ok); }
+  .stato-interessante { border-left:4px solid var(--warn); }
+  .stato-scartato { opacity:.55; }
+</style>
+</head>
+<body>
+<div id="login" class="card" hidden>
+  <h2 style="margin-top:0">Gestionale PC</h2>
+  <form id="formLogin">
+    <input id="email" type="email" placeholder="Email" autocomplete="username" required>
+    <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+    <div class="err" id="errLogin"></div>
+    <button class="b p" style="width:100%">Accedi</button>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header>
+    <h1>🖥️ Gestionale PC</h1>
+    <nav>
+      <button data-tab="offerte" class="on">Offerte</button>
+      <button data-tab="magazzino">Magazzino</button>
+      <button data-tab="ricerche">Ricerche</button>
+    </nav>
+    <span class="spazio"></span>
+    <button class="b" id="btnNotifiche" hidden>🔔 Attiva notifiche</button>
+    <button class="b" id="btnEsci">Esci</button>
+  </header>
+  <main>
+    <section id="tab-offerte"></section>
+    <section id="tab-magazzino" hidden></section>
+    <section id="tab-ricerche" hidden></section>
+  </main>
+</div>
+
+<script type="module">
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+// Chiave pubblica: è fatta per stare nel browser. I dati sono protetti dal login (RLS).
+const SUPABASE_URL = "https://rcappsvdyqqedyunybmp.supabase.co";
+const SUPABASE_KEY = "sb_publishable_Lbn26X0tyzvzkixRqdkRVQ_-ry4hDoN";
+const db = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const euro = (n) => n == null ? "–" : Number(n).toLocaleString("it-IT", { style: "currency", currency: "EUR" });
+const quando = (t) => new Date(t).toLocaleString("it-IT", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+const FONTI = { ebay: "eBay", subito: "Subito", vinted: "Vinted", facebook: "Facebook", amazon: "Amazon" };
+const CATEGORIE = { gpu: "Scheda video", cpu: "Processore", scheda_madre: "Scheda madre", ram: "RAM", ssd: "SSD", alimentatore: "Alimentatore", case: "Case", dissipatore: "Dissipatore", altro: "Altro" };
+
+let ricerche = [];
+let filtroStato = "attivi";
+
+// ------------------------------------------------------------ login
+async function avvia() {
+  const { data: { session } } = await db.auth.getSession();
+  $("#login").hidden = !!session;
+  $("#app").hidden = !session;
+  if (session) await caricaTutto();
+}
+$("#formLogin").onsubmit = async (e) => {
+  e.preventDefault();
+  $("#errLogin").textContent = "";
+  const { error } = await db.auth.signInWithPassword({ email: $("#email").value, password: $("#password").value });
+  if (error) $("#errLogin").textContent = "Accesso non riuscito: controlla email e password.";
+  else avvia();
+};
+$("#btnEsci").onclick = async () => { await db.auth.signOut(); avvia(); };
+
+// ------------------------------------------------------------ tab
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll("main section").forEach((s) => s.hidden = s.id !== "tab-" + b.dataset.tab);
+});
+
+async function caricaTutto() {
+  const { data } = await db.from("ricerche").select("*").order("categoria").order("nome");
+  ricerche = data ?? [];
+  await Promise.all([mostraOfferte(), mostraMagazzino(), mostraRicerche()]);
+  ascoltaNuoveOfferte();
+}
+
+// ------------------------------------------------------------ offerte
+async function mostraOfferte() {
+  let q = db.from("annunci").select("*").order("trovato_il", { ascending: false }).limit(200);
+  if (filtroStato === "attivi") q = q.in("stato", ["nuovo", "interessante"]);
+  else if (filtroStato !== "tutti") q = q.eq("stato", filtroStato);
+  const { data: annunci, error } = await q;
+  const nomeRicerca = Object.fromEntries(ricerche.map((r) => [r.id, r.nome]));
+  const el = $("#tab-offerte");
+  el.innerHTML = `
+    <div class="filtri">
+      <select id="filtroStato">
+        ${[["attivi", "Da valutare"], ["interessante", "Interessanti"], ["comprato", "Comprati"], ["scartato", "Scartati"], ["tutti", "Tutti"]]
+          .map(([v, t]) => `<option value="${v}" ${v === filtroStato ? "selected" : ""}>${t}</option>`).join("")}
+      </select>
+      <span class="meta">${annunci?.length ?? 0} offerte · controllo automatico ogni 10 minuti</span>
+    </div>
+    ${error ? `<div class="card err">${esc(error.message)}</div>` : ""}
+    ${!annunci?.length ? `<div class="card vuoto">Nessuna offerta per ora. Le nuove compariranno qui da sole.</div>` : ""}
+    ${(annunci ?? []).map((a) => `
+      <div class="card stato-${a.stato}">
+        <div class="riga">
+          <div class="info">
+            <a class="titolo" href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.titolo)}</a>
+            <div class="meta">
+              <span class="chip">${esc(FONTI[a.fonte] ?? a.fonte)}</span>
+              <span class="chip">${esc(nomeRicerca[a.ricerca_id] ?? "")}</span>
+              ${esc(a.tipo)} · ${esc(a.condizione)} · ${esc(a.luogo)} · trovato ${quando(a.trovato_il)}
+            </div>
+          </div>
+          <div>
+            <div class="prezzo">${euro(a.totale)}</div>
+            <div class="meta" style="text-align:right">${euro(a.prezzo)} + ${a.spedizione == null ? "sped. ?" : euro(a.spedizione) + " sped."}</div>
+            <div class="sconto" style="text-align:right">−${Math.round(a.sconto_pct)}% sul riferimento</div>
+          </div>
+        </div>
+        <div class="azioni" data-fonte="${esc(a.fonte)}" data-id="${esc(a.id_esterno)}">
+          ${a.stato !== "interessante" ? `<button class="b" data-az="interessante">⭐ Interessante</button>` : ""}
+          ${a.stato !== "comprato" ? `<button class="b p" data-az="comprato">✅ L'ho comprato</button>` : ""}
+          ${a.stato !== "scartato" ? `<button class="b" data-az="scartato">✕ Scarta</button>` : ""}
+          ${a.stato !== "nuovo" ? `<button class="b" data-az="nuovo">↺ Rimetti da valutare</button>` : ""}
+        </div>
+      </div>`).join("")}`;
+  $("#filtroStato").onchange = (e) => { filtroStato = e.target.value; mostraOfferte(); };
+  el.querySelectorAll(".azioni button").forEach((b) => b.onclick = () => {
+    const box = b.parentElement;
+    cambiaStato(box.dataset.fonte, box.dataset.id, b.dataset.az, annunci.find((x) => x.fonte === box.dataset.fonte && x.id_esterno === box.dataset.id));
+  });
+}
+
+async function cambiaStato(fonte, id, stato, annuncio) {
+  if (stato === "comprato") {
+    const prezzo = prompt("Quanto l'hai pagato in totale (spedizione inclusa)?", annuncio.totale);
+    if (prezzo === null) return;
+    const ricerca = ricerche.find((r) => r.id === annuncio.ricerca_id);
+    const { error } = await db.from("componenti").insert({
+      categoria: ricerca?.categoria ?? "altro",
+      modello: ricerca?.nome ?? annuncio.titolo,
+      prezzo_pagato: Number(String(prezzo).replace(",", ".")),
+      fonte, annuncio_fonte: fonte, annuncio_id: id, condizione: annuncio.condizione,
+      note: annuncio.titolo,
+    });
+    if (error) return alert("Errore: " + error.message);
+  }
+  await db.from("annunci").update({ stato }).eq("fonte", fonte).eq("id_esterno", id);
+  await Promise.all([mostraOfferte(), mostraMagazzino()]);
+}
+
+// ------------------------------------------------------------ magazzino
+async function mostraMagazzino() {
+  const { data: comp } = await db.from("componenti").select("*").order("acquistato_il", { ascending: false });
+  const lista = comp ?? [];
+  const liberi = lista.filter((c) => !c.pc_id);
+  const valore = liberi.reduce((s, c) => s + Number(c.prezzo_pagato), 0);
+  const meseCorrente = new Date().toISOString().slice(0, 7);
+  const spesaMese = lista.filter((c) => c.acquistato_il.startsWith(meseCorrente)).reduce((s, c) => s + Number(c.prezzo_pagato), 0);
+  $("#tab-magazzino").innerHTML = `
+    <div class="kpi">
+      <div class="card"><b>${liberi.length}</b><span>componenti in magazzino</span></div>
+      <div class="card"><b>${euro(valore)}</b><span>valore a prezzo d'acquisto</span></div>
+      <div class="card"><b>${euro(spesaMese)}</b><span>spesi questo mese (budget 1.000 €)</span></div>
+    </div>
+    <div class="card">
+      <form id="formComp" class="filtri" style="margin:0">
+        <select id="cCat">${Object.entries(CATEGORIE).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+        <input id="cMod" placeholder="Modello (es. RTX 4070 Asus Dual)" required style="flex:1;min-width:200px">
+        <input id="cPrezzo" type="number" step="0.01" placeholder="Prezzo €" required style="width:110px">
+        <button class="b p">Aggiungi</button>
+      </form>
+    </div>
+    ${!lista.length ? `<div class="card vuoto">Il magazzino è vuoto. Aggiungi un componente qui sopra oppure premi "L'ho comprato" su un'offerta.</div>` : `
+    <table>
+      <tr><th>Categoria</th><th>Modello</th><th>Pagato</th><th>Data</th><th>Fonte</th><th>Testato</th></tr>
+      ${lista.map((c) => `<tr>
+        <td>${esc(CATEGORIE[c.categoria] ?? c.categoria)}</td>
+        <td>${esc(c.modello)}${c.pc_id ? ` <span class="chip">in un PC</span>` : ""}</td>
+        <td>${euro(c.prezzo_pagato)}</td>
+        <td>${new Date(c.acquistato_il).toLocaleDateString("it-IT")}</td>
+        <td>${esc(FONTI[c.fonte] ?? c.fonte ?? "")}</td>
+        <td><input type="checkbox" data-id="${c.id}" ${c.testato ? "checked" : ""}></td>
+      </tr>`).join("")}
+    </table>`}`;
+  $("#formComp").onsubmit = async (e) => {
+    e.preventDefault();
+    const { error } = await db.from("componenti").insert({ categoria: $("#cCat").value, modello: $("#cMod").value, prezzo_pagato: Number($("#cPrezzo").value) });
+    if (error) alert("Errore: " + error.message); else mostraMagazzino();
+  };
+  document.querySelectorAll("#tab-magazzino input[type=checkbox]").forEach((cb) =>
+    cb.onchange = () => db.from("componenti").update({ testato: cb.checked }).eq("id", cb.dataset.id));
+}
+
+// ------------------------------------------------------------ ricerche
+async function mostraRicerche() {
+  $("#tab-ricerche").innerHTML = `
+    <p class="meta">Il controllo automatico usa queste ricerche. Avvisa solo per offerte sotto il prezzo massimo (spedizione inclusa) e almeno il 15% sotto il prezzo di riferimento.</p>
+    <table>
+      <tr><th>Attiva</th><th>Componente</th><th>Parole cercate</th><th>Prezzo max</th><th>Riferimento</th></tr>
+      ${ricerche.map((r) => `<tr data-id="${r.id}">
+        <td><input type="checkbox" data-campo="attiva" ${r.attiva ? "checked" : ""}></td>
+        <td>${esc(r.nome)}<div class="meta">${esc(CATEGORIE[r.categoria])}</div></td>
+        <td><code>${esc(r.query)}</code>${r.escludi?.length ? `<div class="meta">esclude: ${esc(r.escludi.join(", "))}</div>` : ""}</td>
+        <td><input type="number" data-campo="prezzo_max" value="${r.prezzo_max}"> €</td>
+        <td><input type="number" data-campo="prezzo_rif" value="${r.prezzo_rif}"> €</td>
+      </tr>`).join("")}
+    </table>`;
+  document.querySelectorAll("#tab-ricerche input").forEach((inp) => inp.onchange = async () => {
+    const id = inp.closest("tr").dataset.id;
+    const valore = inp.type === "checkbox" ? inp.checked : Number(inp.value);
+    const { error } = await db.from("ricerche").update({ [inp.dataset.campo]: valore }).eq("id", id);
+    if (error) alert("Errore: " + error.message);
+    else Object.assign(ricerche.find((r) => String(r.id) === id), { [inp.dataset.campo]: valore });
+  });
+}
+
+// ------------------------------------------------------------ notifiche
+let canale;
+function ascoltaNuoveOfferte() {
+  if (canale) return;
+  canale = db.channel("annunci-nuovi")
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "annunci" }, (p) => {
+      const a = p.new;
+      if ("Notification" in window && Notification.permission === "granted") {
+        const n = new Notification(`${euro(a.totale)} · −${Math.round(a.sconto_pct)}%`, { body: a.titolo, tag: a.fonte + a.id_esterno });
+        n.onclick = () => window.open(a.url, "_blank");
+      }
+      mostraOfferte();
+    }).subscribe();
+}
+if ("Notification" in window && Notification.permission === "default") {
+  $("#btnNotifiche").hidden = false;
+  $("#btnNotifiche").onclick = async () => { await Notification.requestPermission(); $("#btnNotifiche").hidden = true; };
+}
+
+avvia();
+</script>
+</body>
+</html>
