@@ -1,0 +1,96 @@
+# Configurazione avvisi offerte componenti usati
+# Modifica liberamente: ogni voce è una ricerca.
+#   nome:        etichetta del componente
+#   query:       parole chiave (spazio = tutte presenti; "(a, b)" = una delle due)
+#   escludi:     se il titolo contiene una di queste parole, l'annuncio viene scartato
+#   prezzo_max:  prezzo massimo che sei disposto a pagare (spedizione inclusa), in euro
+#   prezzo_rif:  prezzo "tipico" dell'usato, serve a calcolare lo sconto in %
+#
+# Fascia: PC venduti a ~1400 €, costo componenti ~1200 € (margine ~200 €).
+# ATTENZIONE: i prezzi qui sotto sono stime iniziali dell'usato in Italia (dicembre 2026),
+# soprattutto RAM DDR5 e SSD, che oscillano molto. Verificali e correggili.
+
+impostazioni:
+  marketplace_ebay: EBAY_IT
+  sconto_minimo_percento: 15      # avvisa solo se il prezzo è almeno il 15% sotto prezzo_rif
+  includi_aste: false             # true = include anche le aste (prezzo attuale, non finale)
+  risultati_per_ricerca: 50
+  parole_escluse_globali: [rotto, rotta, guasto, guasta, "non funzionante", "per ricambi", difettosa, "solo scatola", "scatola vuota", "box vuota", dissipatore, waterblock, staffa, cerco, permuto, mining]
+
+ricerche:
+  # --- Schede video (il pezzo che decide il prezzo del PC) ---
+  - nome: RTX 4070 Super
+    query: "rtx 4070 super"
+    escludi: [ti, laptop, notebook]
+    prezzo_max: 470
+    prezzo_rif: 540
+  - nome: RTX 4070
+    query: "rtx 4070"
+    escludi: [super, ti, laptop, notebook]
+    prezzo_max: 400
+    prezzo_rif: 460
+  - nome: RTX 3080
+    query: "rtx 3080"
+    escludi: [ti, laptop, notebook]
+    prezzo_max: 330
+    prezzo_rif: 390
+  - nome: RX 7800 XT
+    query: "rx 7800 xt"
+    escludi: [laptop]
+    prezzo_max: 360
+    prezzo_rif: 420
+  # --- Processori ---
+  - nome: Ryzen 7 5700X3D / 5800X3D
+    query: "ryzen 7 (5700x3d, 5800x3d)"
+    escludi: [pc, notebook]
+    prezzo_max: 170
+    prezzo_rif: 210
+  - nome: Ryzen 5 7600 / 7600X
+    query: "ryzen 5 (7600, 7600x)"
+    escludi: [pc, notebook, 7600xt, rx]
+    prezzo_max: 140
+    prezzo_rif: 170
+  - nome: Ryzen 7 7700 / 7700X
+    query: "ryzen 7 (7700, 7700x)"
+    escludi: [pc, notebook, rx]
+    prezzo_max: 200
+    prezzo_rif: 240
+  - nome: Intel i5-13600K / 14600K
+    query: "i5 (13600k, 14600k, 13600kf, 14600kf)"
+    escludi: [pc, notebook]
+    prezzo_max: 180
+    prezzo_rif: 220
+  # --- Schede madri ---
+  - nome: Scheda madre B650
+    query: "b650"
+    escludi: [pc, completo, bundle]
+    prezzo_max: 110
+    prezzo_rif: 140
+  - nome: Scheda madre B550
+    query: "b550"
+    escludi: [pc, completo, bundle]
+    prezzo_max: 70
+    prezzo_rif: 90
+  # --- RAM ---
+  - nome: DDR5 32GB 6000
+    query: "ddr5 32gb 6000"
+    escludi: [sodimm, so-dimm, notebook, laptop]
+    prezzo_max: 110
+    prezzo_rif: 140
+  - nome: DDR4 32GB 3200/3600
+    query: "ddr4 32gb (3200, 3600)"
+    escludi: [sodimm, so-dimm, notebook, laptop]
+    prezzo_max: 55
+    prezzo_rif: 70
+  # --- SSD ---
+  - nome: SSD NVMe 1TB
+    query: "ssd nvme 1tb"
+    escludi: [esterno, case, adattatore]
+    prezzo_max: 50
+    prezzo_rif: 65
+  # --- Alimentatori ---
+  - nome: Alimentatore 750-850W Gold
+    query: "alimentatore (750w, 850w) gold"
+    escludi: []
+    prezzo_max: 70
+    prezzo_rif: 90
