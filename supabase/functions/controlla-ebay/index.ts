@@ -5,7 +5,7 @@
 // Segreti richiesti (supabase secrets set ...): EBAY_CLIENT_ID, EBAY_CLIENT_SECRET.
 // SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY sono forniti da Supabase.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { daEbay, type Impostazioni, type Ricerca, valuta } from "./filtri.ts";
+import { daEbay, type Impostazioni, type Ricerca, valuta } from "../_shared/filtri.ts";
 
 const EBAY_TOKEN_URL = "https://api.ebay.com/identity/v1/oauth2/token";
 const EBAY_SEARCH_URL = "https://api.ebay.com/buy/browse/v1/item_summary/search";
