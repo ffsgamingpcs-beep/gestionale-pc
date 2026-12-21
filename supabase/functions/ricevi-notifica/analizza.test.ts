@@ -1,0 +1,11 @@
+import { strict as assert } from "node:assert";
+import { fonteDaApp, idNotifica, leggiPrezzo, linkRicerca } from "./analizza.ts";
+import { corrisponde } from "../ricevi-email/estrai.ts";
+assert.equal(fonteDaApp("Vinted"), "vinted");
+assert.equal(fonteDaApp("Facebook"), "facebook");
+assert.equal(fonteDaApp("WhatsApp"), null);
+assert.equal(leggiPrezzo("RTX 4070 Super · 420 €"), 420);
+assert.equal(corrisponde("Nuovo articolo: RTX 4070 Super Asus 420 €", "rtx 4070 super"), true);
+assert.equal(idNotifica("vinted", "A  b"), idNotifica("vinted", "a b"));
+assert.ok(linkRicerca("vinted", "rtx 4070").startsWith("https://www.vinted.it/catalog?search_text=rtx%204070"));
+console.log("tutti i test passati");
