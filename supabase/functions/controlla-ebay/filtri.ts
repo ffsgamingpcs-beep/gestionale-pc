@@ -1,0 +1,71 @@
+// Logica di filtro delle offerte, condivisa e testabile senza rete.
+
+export interface Ricerca {
+  id: number;
+  nome: string;
+  query: string;
+  escludi: string[];
+  prezzo_max: number;
+  prezzo_rif: number;
+}
+
+export interface Impostazioni {
+  sconto_minimo_percento: number;
+  includi_aste: boolean;
+  parole_escluse_globali: string[];
+}
+
+export interface Annuncio {
+  fonte: string;
+  id_esterno: string;
+  titolo: string;
+  prezzo: number;
+  spedizione: number | null;
+  condizione: string;
+  tipo: string;
+  venditore: string;
+  luogo: string;
+  url: string;
+}
+
+/** Ritorna { totale, sconto_pct } se l'annuncio è un'offerta valida, altrimenti null. */
+export function valuta(a: Annuncio, r: Ricerca, imp: Impostazioni): { totale: number; sconto_pct: number } | null {
+  const titolo = a.titolo.toLowerCase();
+  const parole = titolo.replace(/[-/]/g, " ").split(/\s+/);
+  const escluse = [...(imp.parole_escluse_globali ?? []), ...(r.escludi ?? [])].map((w) => w.toLowerCase());
+  for (const w of escluse) {
+    // parola intera, così "ti" scarta "3060 ti" ma non "titanium"
+    if ((w.includes(" ") && titolo.includes(w)) || parole.includes(w)) return null;
+  }
+  const totale = a.prezzo + (a.spedizione ?? 0);
+  if (totale > Number(r.prezzo_max)) return null;
+  const sconto = (1 - totale / Number(r.prezzo_rif)) * 100;
+  if (sconto < Number(imp.sconto_minimo_percento)) return null;
+  return { totale: Math.round(totale * 100) / 100, sconto_pct: Math.round(sconto * 10) / 10 };
+}
+
+/** Converte un risultato della Browse API di eBay nel nostro formato. */
+// deno-lint-ignore no-explicit-any
+export function daEbay(it: any): Annuncio {
+  const opzioni: string[] = it.buyingOptions ?? [];
+  const asta = opzioni.includes("AUCTION");
+  let prezzo = Number(it.price?.value ?? 0);
+  if (asta && it.currentBidPrice) prezzo = Number(it.currentBidPrice.value);
+  let spedizione: number | null = null;
+  for (const s of it.shippingOptions ?? []) {
+    if (s.shippingCost) { spedizione = Number(s.shippingCost.value); break; }
+  }
+  const l = it.itemLocation ?? {};
+  return {
+    fonte: "ebay",
+    id_esterno: it.itemId,
+    titolo: it.title ?? "",
+    prezzo,
+    spedizione,
+    condizione: it.condition ?? "",
+    tipo: asta ? "asta" : "compralo subito",
+    venditore: it.seller?.username ?? "",
+    luogo: [l.city, l.country].filter(Boolean).join(", "),
+    url: it.itemWebUrl ?? "",
+  };
+}

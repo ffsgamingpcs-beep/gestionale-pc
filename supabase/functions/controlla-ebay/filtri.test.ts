@@ -1,0 +1,18 @@
+import { strict as assert } from "node:assert";
+import { daEbay, valuta } from "./filtri.ts";
+
+const imp = { sconto_minimo_percento: 15, includi_aste: false, parole_escluse_globali: ["per ricambi", "rotta"] };
+const r = { id: 1, nome: "RTX 3080", query: "rtx 3080", escludi: ["ti"], prezzo_max: 330, prezzo_rif: 390 };
+const base = { fonte: "ebay", id_esterno: "1", condizione: "", tipo: "", venditore: "", luogo: "", url: "" };
+
+assert.deepEqual(valuta({ ...base, titolo: "RTX 3080 10GB", prezzo: 300, spedizione: 10 }, r, imp), { totale: 310, sconto_pct: 20.5 });
+assert.equal(valuta({ ...base, titolo: "RTX 3080 Ti", prezzo: 200, spedizione: 0 }, r, imp), null);
+assert.equal(valuta({ ...base, titolo: "RTX 3080 per ricambi", prezzo: 100, spedizione: 0 }, r, imp), null);
+assert.equal(valuta({ ...base, titolo: "RTX 3080", prezzo: 325, spedizione: 10 }, r, imp), null); // sopra prezzo_max
+assert.equal(valuta({ ...base, titolo: "RTX 3080", prezzo: 340, spedizione: null }, { ...r, prezzo_max: 400 }, imp), null); // sconto basso
+assert.notEqual(valuta({ ...base, titolo: "RTX 3080 Titanium edition", prezzo: 200, spedizione: 0 }, r, imp), null);
+
+const a = daEbay({ itemId: "v1|9|0", title: "X", price: { value: "50.00" }, currentBidPrice: { value: "20" },
+  buyingOptions: ["AUCTION"], shippingOptions: [{ shippingCost: { value: "5.5" } }], itemLocation: { city: "Roma", country: "IT" } });
+assert.equal(a.prezzo, 20); assert.equal(a.spedizione, 5.5); assert.equal(a.tipo, "asta"); assert.equal(a.luogo, "Roma, IT");
+console.log("tutti i test passati");
