@@ -1,4 +1,5 @@
 // Logica di filtro delle offerte, condivisa e testabile senza rete.
+import { corrisponde } from "../ricevi-email/estrai.ts";
 
 export interface Ricerca {
   id: number;
@@ -135,4 +136,56 @@ export function varianteGiusta(varianti: any[], query: string): any | null {
     return chiavi.every((alt) => alt.some((p) => t.includes(" " + p + " ")));
   });
   return giuste.length ? giuste.sort((a, b) => prezzo(a) - prezzo(b))[0] : null;
+}
+
+// ---------------------------------------------------------------------------
+// Bundle (più componenti nello stesso annuncio) e annunci duplicati
+
+
+export interface Pezzo { ricerca_id: number; nome: string; rif: number }
+export interface Bundle { pezzi: Pezzo[]; affidabile: boolean; rif_somma: number }
+
+const PC_COMPLETO = ["pc", "computer", "desktop", "tower", "workstation", "completo", "fisso", "notebook", "laptop", "portatile"];
+const normT = (t: string) => " " + t.toLowerCase().replace(/[^a-z0-9.à-ù]+/g, " ").trim() + " ";
+// più pezzi uguali: "lotto", "stock di", "2x RTX 3080", "3 schede video" (non "2x16GB", kit di RAM, né "Gen 4.0 x 4 SSD")
+const LOTTO = /\blott[oi]\b(?!\s+(?:di\s+)?1\b)|\bstock di\b|\b[2-9]\s?x\s?(rtx|gtx|rx|radeon|geforce|ryzen|intel|core|ssd|nvme|scheda|schede|processori)\b|\b[2-9]\s+(schede video|processori|cpu|gpu)\b/i;
+const PAROLE_BUNDLE = /\b(bundle|combo|pacchetto|kit aggiornamento|kit upgrade|upgrade kit)\b/i;
+
+/** Riconosce un bundle dal titolo: due o più componenti delle ricerche ("Ryzen 5 7600 + B650 + 32GB DDR5"),
+ *  oppure più pezzi uguali ("lotto 2 RTX 3080"). PC completi e portatili non sono bundle.
+ *  affidabile = ogni parte separata da "+" corrisponde a una sola ricerca: solo allora la somma dei riferimenti vale.
+ *  Una compatibilità ("backplate per B550") non conta: le esclusioni della ricerca ("per", "backplate"...) valgono per ogni parte. */
+export function riconosciBundle(titolo: string, ricerche: Ricerca[], imp: Impostazioni): Bundle | null {
+  if (PC_COMPLETO.some((p) => normT(titolo).includes(" " + p + " "))) return null;
+  const trova = (testo: string) => ricerche.filter((r) => corrisponde(testo, r.query) && !escluso(testo, r, imp));
+  const pezzo = (r: Ricerca): Pezzo => ({ ricerca_id: r.id, nome: r.nome, rif: Number(r.prezzo_rif) });
+  const fine = (pezzi: Pezzo[], affidabile: boolean): Bundle =>
+    ({ pezzi, affidabile, rif_somma: Math.round(pezzi.reduce((s, p) => s + p.rif, 0) * 100) / 100 });
+
+  const parti = titolo.split(/\s*(?:\+|&|\bpiù\b|\bpiu\b)\s*/i).map((s) => s.trim()).filter((s) => s.length >= 2);
+  if (parti.length >= 2) {
+    const pezzi: Pezzo[] = [];
+    let affidabile = true;
+    for (const parte of parti) {
+      const m = trova(parte);
+      if (m.length !== 1) affidabile = false; // parte non riconosciuta (dissipatore, scatola...) o ambigua
+      if (m.length) pezzi.push(pezzo(m[0]));
+    }
+    if (pezzi.length >= 2) return fine(pezzi, affidabile && !LOTTO.test(titolo));
+  }
+  const interi = trova(titolo);
+  const distinti = [...new Map(interi.map((r) => [r.id, r])).values()];
+  if (LOTTO.test(titolo) && distinti.length) {
+    // "lotto 3 RTX 3080", "2x RTX 3080": si ripete il pezzo; senza numero chiaro ne resta uno (e non è affidabile)
+    const n = Number(titolo.match(/\b([2-9])\s?x\s?(?:rtx|gtx|rx|radeon|geforce|ryzen|intel|core|ssd|nvme|scheda|schede|processori)\b|\blott[oi]\s+(?:di\s+)?([2-9])\b|\b([2-9])\s+(?:schede|processori|cpu|gpu)\b/i)?.slice(1).find(Boolean) ?? 1);
+    const pezzi = distinti.length === 1 ? Array.from({ length: n }, () => pezzo(distinti[0])) : distinti.map(pezzo);
+    return fine(pezzi, false);
+  }
+  if (PAROLE_BUNDLE.test(titolo) && distinti.length >= 2) return fine(distinti.map(pezzo), false);
+  return null;
+}
+
+/** Titolo normalizzato per riconoscere gli annunci duplicati o ripubblicati. */
+export function chiaveTitolo(titolo: string): string {
+  return normT(titolo).trim().split(" ").filter((p) => p.length > 1).join(" ");
 }

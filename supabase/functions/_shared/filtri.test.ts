@@ -60,3 +60,26 @@ console.log("tutti i test passati");
   if (varianteGiusta(ram, "ddr4 32gb (sodimm, so-dimm)")?.itemId !== "y") throw new Error("ram");
   console.log("varianti ok");
 }
+{
+  const { riconosciBundle } = await import("./filtri.ts");
+  const R = (id: number, query: string, rif: number, escludi: string[] = []) => ({ id, nome: query, query, escludi, prezzo_rif: rif, prezzo_max: rif });
+  const ric = [R(5, "ryzen 7 5700x3d", 225), R(10, "b550 (am4, scheda madre, asus, msi)", 55, ["per", "backplate"]), R(12, "ddr4 32gb (3200, 3600)", 215), R(3, "rtx 3080", 400, ["ti", "per"])];
+  const imp = { parole_escluse_globali: [], includi_aste: true, sconto_minimo_percento: 10 };
+  const b = riconosciBundle("Ryzen 7 5700X3D + MSI B550 Tomahawk + 32GB DDR4 3600", ric, imp);
+  if (!b || !b.affidabile || b.rif_somma !== 495) throw new Error("bundle " + JSON.stringify(b));
+  if (riconosciBundle("Backplate per B550 Ryzen 7 5700X3D", ric, imp)) throw new Error("compatibilità");
+  if (riconosciBundle("PC gaming Ryzen 7 5700X3D + RTX 3080", ric, imp)) throw new Error("pc completo");
+  if (riconosciBundle("Corsair DDR4 32GB (2x16GB) 3200", ric, imp)) throw new Error("kit ram");
+  if (riconosciBundle("RTX 3080 + scatola originale", ric, imp)) throw new Error("scatola");
+  const l = riconosciBundle("Lotto 2 RTX 3080", ric, imp);
+  if (!l || l.affidabile || l.pezzi.length !== 2) throw new Error("lotto " + JSON.stringify(l));
+  console.log("bundle ok");
+}
+{
+  const { riconosciBundle } = await import("./filtri.ts");
+  const ric = [{ id: 13, nome: "SSD 1TB", query: "ssd nvme 1tb", escludi: [], prezzo_rif: 135, prezzo_max: 122 }, { id: 21, nome: "DDR5 16GB", query: "ddr5 16gb", escludi: [], prezzo_rif: 220, prezzo_max: 198 }];
+  const imp = { parole_escluse_globali: [], includi_aste: true, sconto_minimo_percento: 10 };
+  for (const t of ["Intel 2280mm 660p Series 1TB M.2 NVMe Gen 4.0 x 4 SSD", "Timetec MS10 1TB NVMe PCIe serie M.2 SSD interno 35TTFP6PCIE-1TB", "LOTTO 1 G-SKILL 16GB DDR5 5600"])
+    if (riconosciBundle(t, ric, imp)) throw new Error("falso lotto: " + t);
+  console.log("falsi lotti ok");
+}

@@ -5,7 +5,9 @@
 // Segreti richiesti (supabase secrets set ...): EBAY_CLIENT_ID, EBAY_CLIENT_SECRET.
 // SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY sono forniti da Supabase.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { daEbay, type Impostazioni, perRicambi, type Ricerca, valuta, varianteGiusta } from "../_shared/filtri.ts";
+import {
+  type Bundle, chiaveTitolo, daEbay, escluso, type Impostazioni, perRicambi, type Ricerca, riconosciBundle, valuta, varianteGiusta,
+} from "../_shared/filtri.ts";
 import { corrisponde } from "../ricevi-email/estrai.ts";
 
 const EBAY_TOKEN_URL = "https://api.ebay.com/identity/v1/oauth2/token";
@@ -110,6 +112,94 @@ async function aggiornaAste(db: any, token: string, ricerche: Ricerca[], imp: Im
   }
 }
 
+// ---------------------------------------------------------------------------
+// Bundle e duplicati
+
+// Ricerche eBay dedicate ai bundle: processore insieme a scheda madre (il prezzo massimo del singolo pezzo li scarterebbe)
+const QUERY_BUNDLE = [
+  "(ryzen, intel, i5, i7, i9) (b450, b550, a520, x570, b650, a620, x670, b660, b760, z690, z790, am4, am5, lga1700, scheda madre, motherboard)",
+  "(bundle, combo, kit) (ryzen, intel) (ddr4, ddr5, ram)",
+];
+// parole che nelle offerte del singolo pezzo escludono un accessorio, ma in un bundle sono solo un pezzo in più
+const COMPONENTI_EXTRA = ["alimentatore", "dissipatore", "cavo", "staffa", "caricabatterie", "waterblock", "chip"];
+const perBundle = (imp: Impostazioni): Impostazioni =>
+  ({ ...imp, parole_escluse_globali: (imp.parole_escluse_globali ?? []).filter((w) => !COMPONENTI_EXTRA.includes(w)) });
+
+async function cercaBundle(token: string, q: string) {
+  const filtri = [
+    "price:[50..1500]", "priceCurrency:EUR", "conditions:{USED}", "buyingOptions:{FIXED_PRICE|BEST_OFFER}", "deliveryCountry:IT",
+  ];
+  const url = new URL(EBAY_SEARCH_URL);
+  url.search = new URLSearchParams({ q, filter: filtri.join(","), sort: "newlyListed", limit: "100" }).toString();
+  const res = await fetch(url, { headers: intestazioni(token) });
+  if (!res.ok) throw new Error(`ricerca bundle: ${res.status}`);
+  return ((await res.json()).itemSummaries ?? []).filter((it: unknown) => !perRicambi(it));
+}
+
+/** Riga di un bundle. Con tutti i pezzi riconosciuti (affidabile) si tiene solo se costa meno della somma dei riferimenti
+ *  e si calcola lo sconto; altrimenti si mostra senza sconto, invece di indovinare. Pezzi rotti, ricambi ecc. restano fuori. */
+function rigaBundle(a: ReturnType<typeof daEbay>, b: Bundle, impB: Impostazioni): Record<string, unknown> | null {
+  if (escluso(a.titolo, { escludi: [] } as unknown as Ricerca, impB)) return null;
+  const totale = Math.round((a.prezzo + (a.spedizione ?? 0)) * 100) / 100;
+  if (b.affidabile && totale >= b.rif_somma) return null;
+  return {
+    ...a, totale, ricerca_id: b.pezzi[0].ricerca_id,
+    sconto_pct: b.affidabile && b.rif_somma > 0 ? Math.round((1 - totale / b.rif_somma) * 1000) / 10 : null,
+    bundle: true, bundle_pezzi: b.pezzi, bundle_rif_somma: b.rif_somma, bundle_affidabile: b.affidabile,
+  };
+}
+
+type Candidato = { riga: Record<string, unknown>; venditore: string };
+
+/** Blocca i duplicati.
+ *  1. Nello stesso giro: stesso venditore con lo stesso titolo (es. un annuncio per ogni pezzo uguale): si tiene il più conveniente.
+ *  2. Contro gli annunci già salvati (il venditore non è salvato): stesso titolo, stessa città, stesso tipo e stessa ricerca,
+ *     prezzo entro il 15%. È un annuncio ripubblicato: si tiene il più conveniente; quelli segnati interessante o comprato non si toccano. */
+// deno-lint-ignore no-explicit-any
+async function togliDuplicati(db: any, candidati: Candidato[]): Promise<Record<string, unknown>[]> {
+  const tot = (r: Record<string, unknown>) => Number(r.totale ?? Infinity);
+  const perId = new Map<string, Candidato>();
+  for (const c of candidati) if (!perId.has(String(c.riga.id_esterno))) perId.set(String(c.riga.id_esterno), c);
+  const migliori = new Map<string, Candidato>();
+  for (const c of perId.values()) {
+    const k = c.venditore
+      ? `${c.venditore}|${chiaveTitolo(String(c.riga.titolo))}|${c.riga.tipo}`
+      : `id|${c.riga.id_esterno}`;
+    const prima = migliori.get(k);
+    if (!prima || tot(c.riga) < tot(prima.riga)) migliori.set(k, c);
+  }
+  const righe = [...migliori.values()].map((c) => c.riga);
+
+  const da = new Date(Date.now() - 90 * 86400_000).toISOString();
+  const { data: salvati } = await db.from("annunci")
+    .select("id_esterno, titolo, luogo, tipo, ricerca_id, bundle, totale, stato")
+    .eq("fonte", "ebay").in("stato", ["nuovo", "interessante", "comprato"]).gte("trovato_il", da);
+  const chiave = (r: Record<string, unknown>) =>
+    `${chiaveTitolo(String(r.titolo))}|${r.luogo}|${r.tipo}|${r.bundle ? "bundle" : r.ricerca_id}`;
+  const giaSalvati = new Set((salvati ?? []).map((s: { id_esterno: string }) => s.id_esterno));
+  const perChiave = new Map<string, Record<string, unknown>[]>();
+  for (const s of salvati ?? []) {
+    if (!String(s.luogo ?? "").includes(",")) continue; // senza città non si confronta
+    perChiave.set(chiave(s), [...(perChiave.get(chiave(s)) ?? []), s]);
+  }
+  const tenute: Record<string, unknown>[] = [];
+  for (const r of righe) {
+    if (giaSalvati.has(String(r.id_esterno))) { tenute.push(r); continue; } // l'upsert lo ignora comunque
+    const simili = (perChiave.get(chiave(r)) ?? []).filter((s) => {
+      const a = tot(s), b = tot(r);
+      return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 0.15 * Math.max(a, b);
+    });
+    if (!simili.length) { tenute.push(r); continue; }
+    if (simili.some((s) => s.stato !== "nuovo" || tot(s) <= tot(r))) continue; // c'è già, uguale o più conveniente
+    // il ripubblicato costa meno: si tiene il nuovo e si scarta il vecchio (solo se mai guardato)
+    for (const s of simili) {
+      await db.from("annunci").update({ stato: "scartato" }).eq("fonte", "ebay").eq("id_esterno", s.id_esterno).eq("stato", "nuovo");
+    }
+    tenute.push(r);
+  }
+  return tenute;
+}
+
 Deno.serve(async (req) => {
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   // Solo pg_cron conosce questo codice (tabella "segreti_interni", leggibile solo lato server)
@@ -145,29 +235,66 @@ Deno.serve(async (req) => {
   const { data: giaVisti } = await db.from("ebay_gruppi_visti").select("gruppo");
   nuoviVisti.length = 0; // la funzione può restare calda tra un giro e l'altro
   const visti = new Set<string>((giaVisti ?? []).map((g: { gruppo: string }) => g.gruppo));
+
+  // per riconoscere i pezzi di un bundle servono tutte le ricerche attive, anche quelle con eBay spento
+  const { data: attive } = await db.from("ricerche").select("*").eq("attiva", true);
+  const tutte = (attive ?? []) as Ricerca[];
+  const impB = perBundle(imp as Impostazioni);
+
+  // il venditore serve solo qui, per i duplicati: non si salva
+  const candidati: Candidato[] = [];
   for (const r of ricerche as Ricerca[]) for (const aste of giri) {
     try {
-      const righe = [];
       for (const grezzo of await cercaEbay(token, r, aste)) {
         // eBay cerca in modo largo (es. "3080" in un giocattolo): il titolo deve contenere tutte le parole della ricerca
         if (!corrisponde(grezzo.title ?? "", r.query)) continue;
         const it = await varianteDaGruppo(token, grezzo, r, gruppi, visti);
         if (!it) continue;
         const a = daEbay(it);
+        const venditore = String(grezzo.seller?.username ?? "");
+        // più componenti nello stesso annuncio: va tra i bundle, non tra le offerte del singolo pezzo
+        const b = riconosciBundle(a.titolo, tutte, impB);
+        if (b) {
+          const riga = rigaBundle(a, b, impB);
+          if (riga) candidati.push({ riga, venditore });
+          continue;
+        }
         const v = valuta(a, r, imp as Impostazioni);
-        if (v) righe.push({ ...a, ...v, ricerca_id: r.id });
-      }
-      if (righe.length) {
-        // ignoreDuplicates: un annuncio già visto non viene riscritto né rinotificato
-        const { data, error } = await db.from("annunci")
-          .upsert(righe, { onConflict: "fonte,id_esterno", ignoreDuplicates: true })
-          .select("id_esterno");
-        if (error) throw error;
-        nuovi += data?.length ?? 0;
+        if (v) candidati.push({ riga: { ...a, ...v, ricerca_id: r.id }, venditore });
       }
     } catch (e) {
       errori.push(String(e));
     }
+  }
+  // ricerche dedicate ai bundle (CPU + scheda madre...), una volta l'ora insieme alle aste
+  if (giroAste) {
+    for (const q of QUERY_BUNDLE) {
+      try {
+        for (const it of await cercaBundle(token, q)) {
+          // inserzioni con varianti: non si sa quale combinazione costa quel prezzo, quindi fuori
+          if (it.itemGroupHref || !/\|0$/.test(String(it.itemId ?? ""))) continue;
+          const a = daEbay(it);
+          const b = riconosciBundle(a.titolo, tutte, impB);
+          if (!b || b.pezzi.length < 2) continue;
+          const riga = rigaBundle(a, b, impB);
+          if (riga) candidati.push({ riga, venditore: String(it.seller?.username ?? "") });
+        }
+      } catch (e) {
+        errori.push(String(e));
+      }
+    }
+  }
+
+  // stesse colonne per tutte le righe: nell'inserimento multiplo una colonna mancante diventerebbe NULL
+  const vuoto = { bundle: false, bundle_pezzi: null, bundle_rif_somma: null, bundle_affidabile: false };
+  const righe = (await togliDuplicati(db, candidati)).map((r) => ({ ...vuoto, ...r }));
+  for (let i = 0; i < righe.length; i += 200) {
+    // ignoreDuplicates: un annuncio già visto non viene riscritto né rinotificato
+    const { data, error } = await db.from("annunci")
+      .upsert(righe.slice(i, i + 200), { onConflict: "fonte,id_esterno", ignoreDuplicates: true })
+      .select("id_esterno");
+    if (error) errori.push(error.message);
+    else nuovi += data?.length ?? 0;
   }
   // gruppi letti in questo giro (anche quelli scartati), per ricerca: non si rileggono per 24 ore.
   // Le ricerche diverse dello stesso gruppo nello stesso giro usano la cache in memoria.

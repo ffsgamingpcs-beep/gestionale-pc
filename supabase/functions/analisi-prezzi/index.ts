@@ -5,7 +5,9 @@
 //
 // Lanciata ogni lunedì da pg_cron (header x-cron-secret) oppure dal gestionale da un utente autenticato.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { daEbay, escluso, type Impostazioni, medianaPulita, perRicambi, type Ricerca } from "../_shared/filtri.ts";
+import {
+  chiaveTitolo, daEbay, escluso, type Impostazioni, medianaPulita, perRicambi, type Ricerca, riconosciBundle,
+} from "../_shared/filtri.ts";
 import { corrisponde } from "../ricevi-email/estrai.ts";
 
 const MINIMO_ANNUNCI = 5;
@@ -36,8 +38,10 @@ async function tokenEbay(): Promise<string> {
 
 /** Prezzi totali (spedizione inclusa) degli usati a prezzo fisso, venduti dall'Italia,
  *  da 0,4 a 2 volte il riferimento attuale (così entrano anche quelli sopra il prezzo massimo). */
-type Campione = { prezzi: number[]; vecchi: number; senzaData: number };
-async function prezziInVendita(token: string, r: Ricerca, imp: Impostazioni, maxGiorni: number): Promise<Campione> {
+type Campione = { prezzi: number[]; vecchi: number; senzaData: number; bundle: number; doppi: number };
+async function prezziInVendita(
+  token: string, r: Ricerca, imp: Impostazioni, maxGiorni: number, tutte: Ricerca[],
+): Promise<Campione> {
   const rif = Number(r.prezzo_rif);
   // per le RAM da portatile "notebook" e "laptop" sono normali nel titolo
   const extra = /sodimm/i.test(r.query) ? PAROLE_PC.filter((p) => !["notebook", "laptop", "portatile"].includes(p)) : PAROLE_PC;
@@ -59,8 +63,8 @@ async function prezziInVendita(token: string, r: Ricerca, imp: Impostazioni, max
   // annunci pubblicati da più di maxGiorni: fuori dalla media (chi non vende da mesi chiede troppo).
   // Se eBay non dà la data di pubblicazione l'annuncio resta, e la nota lo dice.
   const limite = Date.now() - maxGiorni * 86400_000;
-  let vecchi = 0, senzaData = 0;
-  const prezzi = ((await res.json()).itemSummaries ?? [])
+  let vecchi = 0, senzaData = 0, bundle = 0;
+  const tenuti = ((await res.json()).itemSummaries ?? [])
     // i pezzi rotti abbasserebbero le proposte
     .filter((it: unknown) => !perRicambi(it))
     // niente aste, nemmeno quelle con "Compralo subito": passano il filtro FIXED_PRICE ma il prezzo sarebbe l'offerta attuale
@@ -74,9 +78,24 @@ async function prezziInVendita(token: string, r: Ricerca, imp: Impostazioni, max
       if (t < limite) { vecchi++; return false; }
       return true;
     })
-    .map(daEbay)
-    .map((a: { prezzo: number; spedizione: number | null }) => a.prezzo + (a.spedizione ?? 0));
-  return { prezzi, vecchi, senzaData };
+    // bundle e lotti (più pezzi nello stesso annuncio) hanno una categoria a parte: fuori dalla media del singolo pezzo
+    .filter((it: { title?: string }) => {
+      if (!riconosciBundle(it.title ?? "", tutte, imp)) return true;
+      bundle++;
+      return false;
+    });
+  // duplicati: stesso venditore con lo stesso titolo conta una volta sola, al prezzo più basso
+  // (il venditore si usa solo qui, non si salva)
+  const perChiave = new Map<string, number>();
+  // deno-lint-ignore no-explicit-any
+  tenuti.forEach((it: any, i: number) => {
+    const a = daEbay(it);
+    const totale = a.prezzo + (a.spedizione ?? 0);
+    const k = it.seller?.username ? `${it.seller.username}|${chiaveTitolo(a.titolo)}` : `n${i}`;
+    perChiave.set(k, Math.min(perChiave.get(k) ?? Infinity, totale));
+  });
+  const prezzi = [...perChiave.values()];
+  return { prezzi, vecchi, senzaData, bundle, doppi: tenuti.length - prezzi.length };
 }
 
 Deno.serve(async (req) => {
@@ -100,6 +119,9 @@ Deno.serve(async (req) => {
   const corpo = await req.json().catch(() => ({}));
   if (Array.isArray(corpo?.ricerca_ids) && corpo.ricerca_ids.length) q = q.in("id", corpo.ricerca_ids.map(Number));
   const { data: ricerche } = await q;
+  // per riconoscere i bundle servono tutte le ricerche attive
+  const { data: attive } = await db.from("ricerche").select("*").eq("attiva", true);
+  const tutte = (attive ?? []) as Ricerca[];
   let token: string;
   try {
     token = await tokenEbay();
@@ -112,10 +134,11 @@ Deno.serve(async (req) => {
   const maxGiorni = Number((imp as { eta_max_annunci_giorni?: number })?.eta_max_annunci_giorni ?? 60);
   for (const r of (ricerche ?? []) as Ricerca[]) {
     try {
-      const { prezzi, vecchi, senzaData } = await prezziInVendita(token, r, imp as Impostazioni, maxGiorni);
+      const { prezzi, vecchi, senzaData, bundle, doppi } = await prezziInVendita(token, r, imp as Impostazioni, maxGiorni, tutte);
       const { mediana, usati, quartile } = medianaPulita(prezzi);
       const eta = ` Esclusi ${vecchi} annunci pubblicati da più di ${maxGiorni} giorni` +
-        (senzaData ? `; ${senzaData} senza data di pubblicazione tenuti.` : ".");
+        (senzaData ? `; ${senzaData} senza data di pubblicazione tenuti` : "") +
+        `; esclusi ${bundle} bundle o lotti e ${doppi} duplicati dello stesso venditore.`;
       const bastano = mediana !== null && quartile !== null && usati >= MINIMO_ANNUNCI;
       righe.push({
         ricerca_id: r.id,
