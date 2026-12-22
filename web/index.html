@@ -329,7 +329,7 @@ async function mostraOfferte() {
               : `<div class="${risparmioBundle(a) >= 0 ? "sconto" : "meta neg"}" style="text-align:right">somma riferimenti ${euro(a.bundle_rif_somma)} · ${risparmioBundle(a) >= 0 ? "risparmi" : "costa di più di"} ${euro(Math.abs(risparmioBundle(a)))}</div>`)
             : sconto(a) == null ? "" : sconto(a) >= 0 ? `<div class="sconto" style="text-align:right">−${Math.round(sconto(a))}% sul riferimento · risparmi ${euro(rif[a.ricerca_id] - a.totale)}</div>`
               : `<div class="meta neg" style="text-align:right">+${Math.round(-sconto(a))}% sopra il riferimento</div>`}`}
-            ${daTrattare(a) ? `<div style="text-align:right"><span class="chip att">🤝 Da trattare · proponi ${euro(maxDi[a.ricerca_id])}</span></div>` : ""}
+            ${daTrattare(a) ? `<div style="text-align:right"><span class="chip att">🤝 Da trattare · proponi ${euro(maxDi[a.ricerca_id])}</span>${a.accetta_proposte ? ` <span class="chip pos">💬 accetta proposte</span>` : ""}</div>` : ""}
           </div>
         </div>
         <div class="azioni" data-fonte="${esc(a.fonte)}" data-id="${esc(a.id_esterno)}">
@@ -1187,7 +1187,7 @@ function mostraCerca() {
     }
     window.open(CHAT_PROGETTO, "_blank", "noopener");
   };
-  // eBay: ricerca completa dal server (funzione controlla-ebay), un componente alla volta
+  // eBay: ricerca completa dal server (funzione cerca-ebay del thread avvisi), un componente alla volta
   $("#csEbayOra").onclick = async (e) => {
     const voci = vociDaChiedere().filter((v) => sitiScelti(v.p).includes("ebay"));
     if (!voci.length) return alert("Spunta eBay tra i siti.");
@@ -1195,13 +1195,13 @@ function mostraCerca() {
     e.target.disabled = true;
     const righe = [];
     for (const [i, { p, ricerca }] of voci.entries()) {
-      $("#csEsito").textContent = `eBay: cerco ${ricerca.nome} (${i + 1} di ${voci.length})…`;
-      const { data, error } = await db.functions.invoke("controlla-ebay", { method: "POST", body: {
-        completa: true, ricerca_id: ricerca.id, min: Number(p.min) || null, max: Number(p.max) || null,
+      $("#csEsito").textContent = `eBay: ricerca in corso per ${ricerca.nome} (${i + 1} di ${voci.length}), può durare fino a un minuto…`;
+      const { data, error } = await db.functions.invoke("cerca-ebay", { method: "POST", body: {
+        ricerca_id: ricerca.id, min: Number(p.min) || null, max: Number(p.max) || null,
         parole: paroleDivise(p), escludi: p.escludi.split(",").map((x) => x.trim()).filter(Boolean),
       } });
       righe.push(error ? `${ricerca.nome}: errore (${error.message})`
-        : `${ricerca.nome}: ${data?.trovati ?? 0} trovati, ${data?.nuovi ?? 0} nuovi, ${data?.aggiornati ?? 0} prezzi aggiornati, ${data?.non_disponibili ?? 0} non più disponibili`);
+        : `${ricerca.nome}: ${data?.trovati ?? 0} trovati, ${data?.nuovi ?? 0} nuovi, ${data?.aggiornati ?? 0} prezzi aggiornati, ${data?.non_disponibili ?? 0} non più disponibili${data?.errori?.length ? ` (problemi: ${[].concat(data.errori).join(", ")})` : ""}`);
     }
     $("#csEsito").textContent = "eBay ✓ " + righe.join(" · ") + ". I nuovi sono in Offerte.";
     e.target.disabled = false;
