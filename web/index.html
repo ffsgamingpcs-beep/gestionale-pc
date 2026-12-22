@@ -1059,6 +1059,11 @@ async function mostraMercato() {
   analisi = data ?? [];
   const ultima = {};
   for (const a of analisi) if (!ultima[a.ricerca_id]) ultima[a.ricerca_id] = a;
+  // ultima analisi approfondita (Claude in chat, con venduti eBay o Subito) e se è recente (14 giorni)
+  const approfondita = (id) => analisi.find((x) => x.ricerca_id === id && x.origine !== "server" && (x.ebay_venduti != null || x.subito != null));
+  const recente = (x) => x && Date.now() - new Date(x.creata_il).getTime() <= 14 * 864e5;
+  const avvisoSoloEbay = (id) => { const ap = approfondita(id); return recente(ap) ? "" :
+    `<div class="meta att">⚠️ solo eBay in vendita · analisi approfondita: ${ap ? "del " + quando(ap.creata_il) + " (più di 14 giorni)" : "mai fatta"}</div>`; };
   const el = $("#tab-mercato");
   const cella = (v, n) => `${mediana(v)}${n ? `<div class="meta">${n} annunci</div>` : ""}`;
   el.innerHTML = `
@@ -1078,9 +1083,10 @@ async function mostraMercato() {
         <label>cambio al massimo del <input type="number" id="arVar" min="0" max="100" value="${impostazioni.auto_rif_max_variazione ?? 10}" style="width:70px"> %</label>
       </div>
       <div class="filtri" style="margin-top:8px">
-        <label>Riferimento automatico = media degli annunci in vendita meno <input type="number" id="rsPct" min="0" max="50" step="0.5" value="${impostazioni.rif_sotto_media_pct ?? 2.5}" style="width:70px"> %</label>
+        <label><b>Dalla media al riferimento:</b> riferimento automatico = media degli annunci in vendita meno <input type="number" id="rsPct" min="0" max="50" step="0.5" value="${impostazioni.rif_sotto_media_pct ?? 15}" style="width:70px"> %</label>
       </div>
-      <p class="meta" style="margin:4px 0 0">Come media si usa la mediana degli annunci usati in vendita su eBay, tolti i prezzi fuori scala (la media semplice viene gonfiata da pochi annunci carissimi). Il risultato è arrotondato all'euro. Vale per le proposte e per il pulsante "Imposta riferimento automatico".</p>
+      <p class="meta" style="margin:4px 0 0">Come media si usa la mediana degli annunci usati in vendita su eBay, tolti i prezzi fuori scala (la media semplice viene gonfiata da pochi annunci carissimi). Il risultato è arrotondato all'euro. Attenzione: è una percentuale diversa dallo sconto "Auto −${impostazioni.sconto_minimo_percento ?? 15}%" della pagina Ricerche, che invece va <b>dal riferimento al prezzo massimo</b>. Vale per le proposte e per il pulsante "Imposta riferimento automatico".<br>
+      Con un'analisi approfondita degli ultimi 14 giorni il pulsante usa una base migliore: la mediana dei <b>venduti eBay</b> se c'è; altrimenti la media tra mediana eBay in vendita e mediana <b>Subito</b>. Senza analisi approfondita recente il componente ha l'avviso ⚠️ "solo eBay".</p>
     </div>
     <div class="card" style="border-left:4px solid var(--warn)">
       <b>🔬 Analisi approfondita</b> <span class="meta">· Claude in chat: eBay venduti, Subito, Amazon</span>
@@ -1116,7 +1122,7 @@ async function mostraMercato() {
         return `<tr data-id="${r.id}" class="${pausa ? "pausa" : ""}">
           <td style="white-space:nowrap"><input type="checkbox" data-sel="${r.id}" ${pausa ? "disabled" : ""}>
             <button class="b" data-pausa="${r.id}" title="${pausa ? "Riattiva nella ricerca di mercato" : "Metti in pausa nella ricerca di mercato"}" style="padding:2px 6px;${pausa ? "opacity:1;border-color:var(--ko)" : ""}">🚫</button></td>
-          <td>${esc(r.nome)}<div class="meta">${a ? `${a.origine === "server" ? "⚙️ automatica" : "🤖 Claude"} · ${quando(a.creata_il)}${a.stato !== "proposta" ? ` · ${a.stato}` : ""}` : "mai controllato"}</div>
+          <td>${esc(r.nome)}${avvisoSoloEbay(r.id)}<div class="meta">${a ? `${a.origine === "server" ? "⚙️ automatica" : "🤖 Claude"} · ${quando(a.creata_il)}${a.stato !== "proposta" ? ` · ${a.stato}` : ""}` : "mai controllato"}</div>
             <a class="b" style="display:inline-block;margin-top:4px;text-decoration:none" target="_blank" rel="noopener" href="${esc(linkVendutiEbay(r))}">🔎 Vedi venduti</a></td>
           <td><b>${euro(r.prezzo_rif)}</b><div class="meta">max ${euro(r.prezzo_max)}</div></td>
           <td>${a ? cella(a.ebay_venduti, a.ebay_venduti_n) : ""}</td>
@@ -1210,27 +1216,34 @@ async function mostraMercato() {
   };
   // Riferimento automatico: mediana degli annunci in vendita meno rif_sotto_media_pct, per i componenti spuntati
   $("#mkRifAuto").onclick = () => {
-    const pct = Number(impostazioni.rif_sotto_media_pct ?? 2.5);
+    const pct = Number(impostazioni.rif_sotto_media_pct ?? 15);
     const sconto = Number(impostazioni.sconto_minimo_percento ?? 15);
     const minimo = Number(impostazioni.auto_rif_min_annunci ?? 10);
     const sel = scelti();
     if (!sel.length) return alert("Spunta prima i componenti nella tabella.");
     const righe = sel.map((r) => {
       const a = analisi.find((x) => x.ricerca_id === r.id && x.ebay_in_vendita != null && (x.ebay_in_vendita_n ?? 0) > 0);
-      if (!a) return { r, a: null };
-      const nuovo = Math.round(Number(a.ebay_in_vendita) * (1 - pct / 100));
-      return { r, a, nuovo, n: a.ebay_in_vendita_n, pochi: a.ebay_in_vendita_n < minimo,
+      const ap = approfondita(r.id);
+      const apOk = recente(ap) ? ap : null;
+      let base, fonte, n;
+      if (apOk?.ebay_venduti != null) { base = Number(apOk.ebay_venduti); fonte = "venduti eBay (approfondita)"; n = apOk.ebay_venduti_n ?? 0; }
+      else if (apOk?.subito != null && a) { base = (Number(a.ebay_in_vendita) + Number(apOk.subito)) / 2; fonte = "media eBay in vendita + Subito"; n = (a.ebay_in_vendita_n ?? 0) + (apOk.subito_n ?? 0); }
+      else if (apOk?.subito != null) { base = Number(apOk.subito); fonte = "Subito (approfondita)"; n = apOk.subito_n ?? 0; }
+      else if (a) { base = Number(a.ebay_in_vendita); fonte = "solo eBay in vendita"; n = a.ebay_in_vendita_n; }
+      else return { r, a: null };
+      const nuovo = Math.round(base * (1 - pct / 100));
+      return { r, a: a ?? apOk, base, fonte, avviso: avvisoSoloEbay(r.id), nuovo, n, pochi: n < minimo,
         max: r.prezzo_max_auto !== false ? Math.round(nuovo * (1 - sconto / 100)) : Number(r.prezzo_max) };
     });
     $("#mkPannello").innerHTML = `<div class="card" style="border-left:4px solid var(--acc)">
-      <b>🎯 Riferimento automatico: mediana in vendita −${String(pct).replace(".", ",")}%</b>
+      <b>🎯 Riferimento automatico: base −${String(pct).replace(".", ",")}%</b>
       <p class="meta">Controlla e togli la spunta a quelli che non vuoi cambiare. Quelli con meno di ${minimo} annunci sono segnalati e non spuntati; quelli senza dati non cambiano. Ogni cambio va nel registro con "Torna indietro".</p>
-      <table><tr><th></th><th>Componente</th><th>Annunci</th><th>Mediana in vendita</th><th>Riferimento</th><th>Prezzo max</th></tr>
+      <table><tr><th></th><th>Componente</th><th>Annunci</th><th>Base</th><th>Riferimento</th><th>Prezzo max</th></tr>
       ${righe.map((x) => !x.a
         ? `<tr><td></td><td>${esc(x.r.nome)}</td><td colspan="4" class="meta">nessun dato: lancia l'analisi veloce, non cambia</td></tr>`
         : `<tr><td><input type="checkbox" data-auto="${x.r.id}" ${x.pochi || x.nuovo === Number(x.r.prezzo_rif) ? "" : "checked"}></td>
-            <td>${esc(x.r.nome)}${x.pochi ? ` <span class="att">⚠️ pochi annunci</span>` : ""}<div class="meta">dati del ${quando(x.a.creata_il)}</div></td>
-            <td>${x.n}</td><td>${euro(x.a.ebay_in_vendita)}</td>
+            <td>${esc(x.r.nome)}${x.pochi ? ` <span class="att">⚠️ pochi annunci</span>` : ""}${x.avviso}<div class="meta">dati del ${quando(x.a.creata_il)}</div></td>
+            <td>${x.n}</td><td>${euro(x.base)}<div class="meta">${esc(x.fonte)}</div></td>
             <td>${euro(x.r.prezzo_rif)} → <b>${euro(x.nuovo)}</b></td>
             <td>${x.r.prezzo_max_auto !== false ? `${euro(x.r.prezzo_max)} → <b>${euro(x.max)}</b>` : `${euro(x.max)} <span class="meta">Manuale, resta</span>`}</td></tr>`).join("")}
       </table>
@@ -1245,8 +1258,8 @@ async function mostraMercato() {
       const errori = [];
       for (const x of da) {
         const error = await applicaRiferimento(x.r, x.nuovo, { builder, da: "francesco", origine: "server",
-          analisiId: x.a.stato === "proposta" ? x.a.id : null,
-          nota: `Riferimento automatico: mediana in vendita ${x.a.ebay_in_vendita} € (${x.n} annunci) −${String(pct).replace(".", ",")}%` });
+          analisiId: x.a.stato === "proposta" && x.a.origine === "server" ? x.a.id : null,
+          nota: `Riferimento automatico: ${x.fonte} ${Math.round(x.base)} € (${x.n} annunci) −${String(pct).replace(".", ",")}%` });
         if (error) errori.push(`${x.r.nome}: ${error.message}`);
       }
       if (errori.length) alert("Alcuni non sono stati aggiornati:\n" + errori.join("\n"));
