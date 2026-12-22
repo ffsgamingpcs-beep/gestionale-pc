@@ -220,11 +220,16 @@ async function mostraOfferte() {
   const sconto = (a) => a.sconto_pct != null ? Number(a.sconto_pct) : a.totale != null && rif[a.ricerca_id] ? (1 - a.totale / rif[a.ricerca_id]) * 100 : null;
   // Gli annunci eBay dei componenti spenti restano salvati ma non si vedono
   const ebaySpento = new Set(ricerche.filter((r) => r.ebay_attivo === false).map((r) => r.id));
-  const tutti = (annunci ?? []).filter((a) => !(a.fonte === "ebay" && ebaySpento.has(a.ricerca_id)));
+  const visibili = (annunci ?? []).filter((a) => !(a.fonte === "ebay" && ebaySpento.has(a.ricerca_id)));
+  // i bundle (più pezzi nello stesso annuncio) hanno una sezione tutta loro
+  const tutti = visibili.filter((a) => !a.bundle);
+  const bundle = visibili.filter((a) => a.bundle);
+  const risparmioBundle = (a) => a.bundle_affidabile && a.bundle_rif_somma && a.totale != null ? Number(a.bundle_rif_somma) - Number(a.totale) : null;
   const VISTE = {
     convenienti: ["💰 Più convenienti", tutti.filter((a) => !eAsta(a) && a.totale != null).sort((a, b) => (sconto(b) ?? -999) - (sconto(a) ?? -999))],
     aste: ["🔨 Aste", tutti.filter((a) => eAsta(a) && !(a.scade_il && new Date(a.scade_il) < Date.now()))
       .sort((a, b) => (a.scade_il ? new Date(a.scade_il) : Infinity) - (b.scade_il ? new Date(b.scade_il) : Infinity))],
+    bundle: ["📦 Bundle", [...bundle].sort((a, b) => (risparmioBundle(b) ?? -1e9) - (risparmioBundle(a) ?? -1e9))],
     tutte: ["Tutte, dalle più recenti", tutti],
   };
   const [, lista] = VISTE[vistaOfferte];
@@ -253,7 +258,8 @@ async function mostraOfferte() {
     <p class="meta">${{
       convenienti: "Offerte a prezzo fisso, dalla più conveniente: conta quanto costano sotto il prezzo di riferimento, spedizione inclusa. Le aste sono a parte, perché il prezzo può ancora salire.",
       aste: "Aste in corso, da quella che finisce prima. Il prezzo è l'offerta attuale e può ancora salire.",
-      tutte: "Tutti i prodotti trovati, dal più recente.",
+      bundle: "Annunci con più componenti insieme (es. CPU + scheda madre + RAM), dal risparmio maggiore. Il risparmio sulla somma dei riferimenti si vede solo quando tutti i pezzi sono stati riconosciuti. Non entrano nelle altre sezioni né nelle medie dei prezzi.",
+      tutte: "Tutti i prodotti trovati, dal più recente (i bundle sono nella loro sezione).",
     }[vistaOfferte]}</p>
     ${error ? `<div class="card err">${esc(error.message)}</div>` : ""}
     ${!lista.length ? `<div class="card vuoto">${vistaOfferte === "aste" ? "Nessuna asta in corso tra le offerte trovate." : `Nessun prodotto per ora. Usa la pagina "Cerca su Subito" e "Chiedi a Claude": i prodotti trovati compaiono qui.`}</div>` : ""}
@@ -264,7 +270,8 @@ async function mostraOfferte() {
             <a class="titolo" href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.titolo)}</a>
             <div class="meta">
               <span class="chip">${esc(FONTI[a.fonte] ?? a.fonte)}</span>
-              <span class="chip">${esc(nomeRicerca[a.ricerca_id] ?? "")}</span>
+              ${a.bundle ? (a.bundle_pezzi ?? []).map((p) => `<span class="chip">${esc(p.nome ?? nomeRicerca[p.ricerca_id] ?? "?")}${p.rif ? ` · ${euro(p.rif)}` : ""}</span>`).join("") || `<span class="chip">pezzi non riconosciuti</span>`
+                : `<span class="chip">${esc(nomeRicerca[a.ricerca_id] ?? "")}</span>`}
               ${[a.tipo, a.condizione, a.luogo].filter(Boolean).map(esc).join(" · ")} · trovato ${quando(a.trovato_il)}
             </div>
           </div>
@@ -273,7 +280,9 @@ async function mostraOfferte() {
             <div class="prezzo">${a.totale == null ? "prezzo ?" : euro(a.totale)}</div>
             ${a.prezzo == null ? `<div class="meta" style="text-align:right">da vedere sull'app</div>` : `
             <div class="meta" style="text-align:right">${euro(a.prezzo)} + ${a.spedizione == null ? "sped. ?" : euro(a.spedizione) + " sped."}</div>
-            ${sconto(a) == null ? "" : sconto(a) >= 0 ? `<div class="sconto" style="text-align:right">−${Math.round(sconto(a))}% sul riferimento · risparmi ${euro(rif[a.ricerca_id] - a.totale)}</div>`
+            ${a.bundle ? (risparmioBundle(a) == null ? `<div class="meta att" style="text-align:right">${a.bundle_rif_somma ? `somma riferimenti ${euro(a.bundle_rif_somma)} · ` : ""}risparmio non calcolabile</div>`
+              : `<div class="${risparmioBundle(a) >= 0 ? "sconto" : "meta neg"}" style="text-align:right">somma riferimenti ${euro(a.bundle_rif_somma)} · ${risparmioBundle(a) >= 0 ? "risparmi" : "costa di più di"} ${euro(Math.abs(risparmioBundle(a)))}</div>`)
+            : sconto(a) == null ? "" : sconto(a) >= 0 ? `<div class="sconto" style="text-align:right">−${Math.round(sconto(a))}% sul riferimento · risparmi ${euro(rif[a.ricerca_id] - a.totale)}</div>`
               : `<div class="meta neg" style="text-align:right">+${Math.round(-sconto(a))}% sopra il riferimento</div>`}`}
             ${eAsta(a) && a.scade_il ? `<div class="meta ${new Date(a.scade_il) - Date.now() < 36e5 ? "neg" : "att"}" style="text-align:right">⏱️ finisce tra ${quantoManca(a.scade_il)} (${quando(a.scade_il)})</div>` : ""}
           </div>
@@ -301,7 +310,7 @@ async function mostraOfferte() {
   el.insertAdjacentHTML("beforeend", tabellaAvvisi(avvisi ?? []));
   el.querySelectorAll(".azioni button").forEach((b) => b.onclick = () => {
     const box = b.parentElement;
-    cambiaStato(box.dataset.fonte, box.dataset.id, b.dataset.az, tutti.find((x) => x.fonte === box.dataset.fonte && x.id_esterno === box.dataset.id));
+    cambiaStato(box.dataset.fonte, box.dataset.id, b.dataset.az, visibili.find((x) => x.fonte === box.dataset.fonte && x.id_esterno === box.dataset.id));
   });
 }
 
@@ -334,6 +343,26 @@ async function cambiaStato(fonte, id, stato, annuncio) {
     const prezzo = prompt("Quanto l'hai pagato in totale (spedizione inclusa)?", annuncio.totale);
     if (prezzo === null) return;
     const ricerca = ricerche.find((r) => r.id === annuncio.ricerca_id);
+    const pezzi = annuncio.bundle ? (annuncio.bundle_pezzi ?? []) : [];
+    if (pezzi.length) {
+      const totale = Number(String(prezzo).replace(",", "."));
+      const pesi = pezzi.map((p) => Number(p.rif) || 1);
+      const somma = pesi.reduce((t, x) => t + x, 0);
+      let resto = totale;
+      const righe = pezzi.map((p, i) => {
+        const r = ricerche.find((x) => x.id === p.ricerca_id);
+        const quota = i === pezzi.length - 1 ? Math.round(resto * 100) / 100 : Math.round((totale * pesi[i]) / somma * 100) / 100;
+        resto -= quota;
+        return { categoria: r?.categoria ?? "altro", modello: r?.nome ?? p.nome ?? "pezzo del bundle", modello_id: r?.modello_id ?? null,
+          prezzo_pagato: quota, fonte, annuncio_fonte: fonte, annuncio_id: id, condizione: annuncio.condizione,
+          note: `Bundle (${pezzi.length} pezzi, ${euro(totale)} in tutto): ${annuncio.titolo}`, consegna: "spedito" };
+      });
+      const { error } = await db.from("componenti").insert(righe);
+      if (error) return alert("Errore: " + error.message);
+      await db.from("annunci").update({ stato }).eq("fonte", fonte).eq("id_esterno", id);
+      alert(`Ho messo in magazzino ${righe.length} pezzi, con il prezzo diviso in proporzione ai riferimenti. Puoi correggere i prezzi in Magazzino.`);
+      return Promise.all([mostraOfferte(), mostraMagazzino()]);
+    }
     const { error } = await db.from("componenti").insert({
       categoria: ricerca?.categoria ?? "altro",
       modello: ricerca?.nome ?? annuncio.titolo,
