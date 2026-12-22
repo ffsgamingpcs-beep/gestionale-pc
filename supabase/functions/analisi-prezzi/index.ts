@@ -67,12 +67,15 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const { data: seg } = await db.from("segreti_interni").select("valore").eq("nome", "cron").single();
-  let autorizzato = !!seg && req.headers.get("x-cron-secret") === seg.valore;
-  if (!autorizzato) {
+  const daCron = !!seg && req.headers.get("x-cron-secret") === seg.valore;
+  if (!daCron) {
+    // dal gestionale: serve un utente loggato e presente in utenti_autorizzati (oggi solo Francesco)
     const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer /, "");
-    if (jwt) autorizzato = !!(await db.auth.getUser(jwt)).data.user;
+    const utente = jwt ? (await db.auth.getUser(jwt)).data.user : null;
+    if (!utente) return risposta("non autorizzato", 401);
+    const { data: ok } = await db.from("utenti_autorizzati").select("user_id").eq("user_id", utente.id).maybeSingle();
+    if (!ok) return risposta("utente non autorizzato", 403);
   }
-  if (!autorizzato) return risposta("non autorizzato", 401);
 
   const { data: imp } = await db.from("impostazioni").select("*").eq("id", 1).single();
   // le ricerche messe in pausa nella pagina Ricerca di mercato (mercato_attivo = false) si saltano
