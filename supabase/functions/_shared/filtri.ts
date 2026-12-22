@@ -102,3 +102,37 @@ export function medianaPulita(prezzi: number[]): { mediana: number | null; usati
   const q1 = buoni[Math.floor(0.25 * (buoni.length - 1))];
   return { mediana: Math.round(m * 100) / 100, usati: buoni.length, quartile: Math.round(q1 * 100) / 100 };
 }
+
+/** Parole della ricerca che distinguono le varianti: capacità ("4tb", "16gb") e sigle con numeri ("4070", "7700x"). */
+export function paroleChiave(query: string): string[][] {
+  const gruppi = query.toLowerCase().match(/\([^)]*\)|\S+/g) ?? [];
+  const chiave = (p: string) => /^\d/.test(p); // "m.2" e "ddr5" non distinguono le varianti
+  return gruppi
+    .map((g) => g.startsWith("(") ? g.slice(1, -1).split(",").map((x) => x.trim()).filter((x) => x.split(/\s+/).every(chiave)) : (chiave(g) ? [g] : []))
+    .filter((alt) => alt.length);
+}
+
+/** Testo degli attributi di una variante eBay, con "4 TB" anche come "4tb". */
+// deno-lint-ignore no-explicit-any
+export function testoVariante(v: any): string {
+  const t = ((v?.localizedAspects ?? []) as { value?: string }[]).map((a) => String(a.value ?? "")).join(" ").toLowerCase();
+  return " " + t.replace(/[^a-z0-9.]+/g, " ") + " " + t.replace(/(\d)\s+(gb|tb)\b/g, "$1$2").replace(/[^a-z0-9.]+/g, " ") + " ";
+}
+
+/** Inserzioni con più varianti (es. SSD 1/2/4 TB): la ricerca mostra il prezzo della più economica.
+ *  Ritorna la variante più economica che corrisponde davvero alla ricerca, oppure null se non si può stabilire.
+ *  Se le varianti non differiscono per numeri (es. solo colore), vanno bene tutte. */
+// deno-lint-ignore no-explicit-any
+export function varianteGiusta(varianti: any[], query: string): any | null {
+  if (!varianti.length) return null;
+  const numeriche = varianti.some((v) => /\d/.test(testoVariante(v)));
+  const prezzo = (v: { price?: { value?: string } }) => Number(v?.price?.value ?? Infinity);
+  if (!numeriche) return [...varianti].sort((a, b) => prezzo(a) - prezzo(b))[0];
+  const chiavi = paroleChiave(query);
+  if (!chiavi.length) return null;
+  const giuste = varianti.filter((v) => {
+    const t = testoVariante(v);
+    return chiavi.every((alt) => alt.some((p) => t.includes(" " + p + " ")));
+  });
+  return giuste.length ? giuste.sort((a, b) => prezzo(a) - prezzo(b))[0] : null;
+}
