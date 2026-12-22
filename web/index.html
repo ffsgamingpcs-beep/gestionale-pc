@@ -1263,9 +1263,8 @@ async function mostraRicerche() {
     </div>
     <p class="meta">Avvisa solo per offerte sotto il prezzo massimo, spedizione inclusa. In <b>Auto</b> riferimento e massimo sono legati: se cambi uno, l'altro si aggiorna (massimo = riferimento meno ${pct}%). In <b>Manuale</b> i due prezzi sono indipendenti.</p>
     <table>
-      <tr><th>Attiva</th><th>Componente</th><th>Parole cercate</th><th>Riferimento €</th><th>Modalità</th><th>Prezzo max €</th></tr>
+      <tr><th>Componente</th><th>Parole cercate</th><th>Riferimento €</th><th>Modalità</th><th>Prezzo max €</th></tr>
       ${ricerche.map((r) => `<tr data-id="${r.id}">
-        <td><input type="checkbox" data-campo="attiva" ${r.attiva ? "checked" : ""}></td>
         <td>${esc(r.nome)}<div class="meta">${esc(CATEGORIE[r.categoria])}</div></td>
         <td><code>${esc(r.query)}</code>${r.escludi?.length ? `<div class="meta">esclude: ${esc(r.escludi.join(", "))}</div>` : ""}</td>
         <td><input type="number" data-campo="prezzo_rif" value="${r.prezzo_rif}" style="width:80px"></td>
