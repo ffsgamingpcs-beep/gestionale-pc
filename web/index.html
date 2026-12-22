@@ -1039,7 +1039,7 @@ const mediana = (x) => (x == null ? "–" : euro(x));
 // eBay accetta le alternative tra parentesi separate da virgola e le esclusioni con il meno davanti
 function linkVendutiEbay(r) {
   const parole = [r.query, ...(r.escludi ?? []).map((x) => "-" + (x.includes(" ") ? `"${x}"` : x))].join(" ");
-  return "https://www.ebay.it/sch/i.html?" + new URLSearchParams({ _nkw: parole, LH_Sold: "1", LH_Complete: "1", LH_ItemCondition: "3000", _sop: "13" });
+  return "https://www.ebay.it/sch/i.html?" + new URLSearchParams({ _nkw: parole, LH_Sold: "1", LH_Complete: "1", LH_ItemCondition: "3000", LH_BIN: "1", _sop: "13" });
 }
 
 function richiestaMercato(scelte) {
@@ -1048,7 +1048,7 @@ function richiestaMercato(scelte) {
     `Componenti:`,
     ...scelte.map((r) => `- ${r.nome} (ricerca n. ${r.id}): cerca "${alternative(r.query).join('" oppure "')}"${r.escludi?.length ? `, escludi: ${r.escludi.join(", ")}` : ""}. Riferimento attuale ${r.prezzo_rif} €`),
     ``,
-    `Per ogni componente guarda con il browser: eBay.it usato, prima gli annunci venduti/conclusi e poi quelli in vendita; Subito.it in tutta Italia; Amazon.it per il prezzo del nuovo. ` +
+    `Per ogni componente guarda con il browser: eBay.it usato, prima gli annunci venduti/conclusi e poi quelli in vendita, escludendo le aste (solo "Compralo Subito", filtro LH_BIN=1); Subito.it in tutta Italia; Amazon.it per il prezzo del nuovo. ` +
     `Scarta portatili, pezzi rotti, ricambi, PC interi e modelli diversi. Calcola le mediane (spedizione inclusa dove c'è), proponi un nuovo prezzo di riferimento per l'usato ` +
     `e salva la proposta nel gestionale (tabella analisi_prezzi), senza cambiare il riferimento: lo applico io. Poi fammi un riassunto breve. Una pagina per sito, niente acquisti.`,
   ].join("\n");
@@ -1071,7 +1071,7 @@ async function mostraMercato() {
     <p class="meta">Due modi per aggiornare i prezzi di riferimento. Ogni cambio finisce nel registro in fondo alla pagina, con il pulsante per tornare indietro. Il riferimento sposta anche il prezzo massimo delle ricerche in Auto.</p>
     <div class="card" style="border-left:4px solid var(--acc)">
       <b>⚡ Analisi di mercato veloce</b> <span class="meta">· eBay, direttamente dal gestionale</span>
-      <p class="meta">Guarda i prezzi degli annunci usati su eBay e fa una proposta per ogni componente. Parte da sola ogni lunedì, oppure quando premi il pulsante. Le proposte con dati buoni e cambio piccolo si applicano da sole; le altre restano nella tabella e aspettano il tuo ok (correggi il numero se serve, aiutati con "Vedi venduti").</p>
+      <p class="meta">Guarda i prezzi degli annunci usati su eBay (solo prezzo fisso "Compralo Subito", le aste sono escluse) e fa una proposta per ogni componente. Parte da sola ogni lunedì, oppure quando premi il pulsante. Le proposte con dati buoni e cambio piccolo si applicano da sole; le altre restano nella tabella e aspettano il tuo ok (correggi il numero se serve, aiutati con "Vedi venduti").</p>
       <div class="azioni">
         <button class="b p" id="mkRicalcola" style="font-size:15px;padding:9px 16px">⚡ Avvia analisi di mercato veloce</button>
         <span class="meta" id="mkEsito">${esitoNormale}</span>
