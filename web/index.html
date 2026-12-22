@@ -149,8 +149,8 @@ const ordinaRicerche = (lista) => [...lista].sort((a, b) =>
   GRUPPI.indexOf(gruppoRicerca(a)) - GRUPPI.indexOf(gruppoRicerca(b)) || a.nome.localeCompare(b.nome, "it", { numeric: true }));
 // Raggruppa una lista già ordinata: [[gruppo, [ricerche…]], …]
 const perGruppo = (lista) => GRUPPI.map((g) => [g, lista.filter((r) => gruppoRicerca(r) === g)]).filter(([, l]) => l.length);
-const opzioniRicerche = (scelta) => perGruppo(ricerche).map(([g, l]) =>
-  `<optgroup label="${esc(g)}">${l.map((r) => `<option value="${r.id}" ${String(r.id) === String(scelta) ? "selected" : ""}>${esc(r.nome)}</option>`).join("")}</optgroup>`).join("");
+const opzioniRicerche = (scelta, etichetta = (r) => r.nome) => perGruppo(ricerche).map(([g, l]) =>
+  `<optgroup label="${esc(g)}">${l.map((r) => `<option value="${r.id}" ${String(r.id) === String(scelta) ? "selected" : ""}>${esc(etichetta(r))}</option>`).join("")}</optgroup>`).join("");
 let modelli = [];
 let impostazioni = { budget_mensile: 1000, ricarico_pc_percento: 10, margine_minimo: 150 };
 let filtroStato = "attivi";
@@ -205,8 +205,7 @@ async function caricaTutto() {
 // ------------------------------------------------------------ offerte
 async function mostraOfferte() {
   // Solo prodotti veri: le segnalazioni delle email di Subito vanno nel conteggio giornaliero qui sotto
-  let q = db.from("annunci").select("*").or(`tipo.is.null,tipo.neq.${AVVISO}`).order("trovato_il", { ascending: false }).limit(200);
-  if (filtroRicerca) q = q.eq("ricerca_id", filtroRicerca);
+  let q = db.from("annunci").select("*").or(`tipo.is.null,tipo.neq.${AVVISO}`).order("trovato_il", { ascending: false }).limit(1000);
   if (filtroStato === "attivi") q = q.in("stato", ["nuovo", "interessante"]);
   else if (filtroStato !== "tutti") q = q.eq("stato", filtroStato);
   const dal = new Date(Date.now() - 6 * 864e5); dal.setHours(0, 0, 0, 0);
@@ -220,7 +219,10 @@ async function mostraOfferte() {
   const sconto = (a) => a.sconto_pct != null ? Number(a.sconto_pct) : a.totale != null && rif[a.ricerca_id] ? (1 - a.totale / rif[a.ricerca_id]) * 100 : null;
   // Gli annunci eBay dei componenti spenti restano salvati ma non si vedono
   const ebaySpento = new Set(ricerche.filter((r) => r.ebay_attivo === false).map((r) => r.id));
-  const visibili = (annunci ?? []).filter((a) => !(a.fonte === "ebay" && ebaySpento.has(a.ricerca_id)));
+  const visibiliTutti = (annunci ?? []).filter((a) => !(a.fonte === "ebay" && ebaySpento.has(a.ricerca_id)));
+  // il filtro per componente si applica qui; i bundle contano per ogni pezzo riconosciuto
+  const diComponente = (a, id) => String(a.ricerca_id) === String(id) || (a.bundle && (a.bundle_pezzi ?? []).some((p) => String(p.ricerca_id) === String(id)));
+  const visibili = filtroRicerca ? visibiliTutti.filter((a) => diComponente(a, filtroRicerca)) : visibiliTutti;
   // i bundle (più pezzi nello stesso annuncio) hanno una sezione tutta loro
   const tutti = visibili.filter((a) => !a.bundle);
   const bundle = visibili.filter((a) => a.bundle);
@@ -233,6 +235,12 @@ async function mostraOfferte() {
     tutte: ["Tutte, dalle più recenti", tutti],
   };
   const [, lista] = VISTE[vistaOfferte];
+  // quanti annunci avrebbe ogni componente nella sezione aperta, con gli altri filtri attivi
+  const inVista = (a) => vistaOfferte === "bundle" ? a.bundle
+    : vistaOfferte === "aste" ? !a.bundle && eAsta(a) && !(a.scade_il && new Date(a.scade_il) < Date.now())
+    : vistaOfferte === "convenienti" ? !a.bundle && !eAsta(a) && a.totale != null : !a.bundle;
+  const baseConteggio = visibiliTutti.filter(inVista);
+  const contaPer = (id) => baseConteggio.filter((a) => diComponente(a, id)).length;
   const el = $("#tab-offerte");
   el.innerHTML = `
     <div class="filtri">
@@ -240,8 +248,8 @@ async function mostraOfferte() {
         ${[["attivi", "Da valutare"], ["interessante", "Interessanti"], ["comprato", "Comprati"], ["scartato", "Scartati"], ["tutti", "Tutti"]]
           .map(([v, t]) => `<option value="${v}" ${v === filtroStato ? "selected" : ""}>${t}</option>`).join("")}
       </select>
-      <select id="filtroRicerca"><option value="">Tutti i componenti</option>
-        ${opzioniRicerche(filtroRicerca)}</select>
+      <select id="filtroRicerca" style="max-width:100%"><option value="">Tutti i componenti (${baseConteggio.length})</option>
+        ${opzioniRicerche(filtroRicerca, (r) => `${r.nome} (${contaPer(r.id)})${r.mercato_attivo === false ? " 🚫 escluso ricerca mercato" : ""}`)}</select>
     </div>
     <details class="card" id="pannelloEbay">
       <summary><b>⚙️ Componenti su eBay</b> <span class="meta">(${ricerche.length - ebaySpento.size} di ${ricerche.length} attivi)</span></summary>
