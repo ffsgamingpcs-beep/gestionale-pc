@@ -57,6 +57,13 @@
   .numeri { display:flex; gap:18px; flex-wrap:wrap; text-align:right; }
   .numeri b { display:block; font-size:17px; }
   .numeri span { color:var(--mut); font-size:12px; }
+  .scadenza { display:inline-flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin:6px 0 2px; padding:5px 12px; border-radius:8px; font-weight:700; font-size:17px; border:2px solid var(--acc); color:var(--acc); }
+  .scadenza small { font-size:13px; font-weight:500; }
+  .scadenza.giorno { border-color:var(--warn); color:var(--warn); }
+  .scadenza.ora { background:var(--ko); border-color:var(--ko); color:#fff; animation:lampeggia 1.2s ease-in-out infinite; }
+  .scadenza.finita { border-color:var(--bd); color:var(--mut); }
+  @keyframes lampeggia { 50% { opacity:.75; } }
+  @media (prefers-reduced-motion: reduce) { .scadenza.ora { animation:none; } }
   .pos { color:var(--ok); } .neg { color:var(--ko); } .att { color:var(--warn); }
   .o-magazzino { color:var(--ok); border-color:var(--ok); }
   .o-offerta { color:var(--acc); border-color:var(--acc); }
@@ -162,9 +169,19 @@ const eAsta = (a) => a.tipo === "asta";
 function quantoManca(t) {
   const ms = new Date(t) - Date.now();
   if (ms <= 0) return "finita";
-  const min = Math.round(ms / 6e4), h = Math.floor(min / 60), g = Math.floor(h / 24);
-  return g ? `${g} g ${h % 24} h` : h ? `${h} h ${min % 60} min` : `${min} min`;
+  if (ms < 36e5) { const sec = Math.floor(ms / 1000); return `${Math.floor(sec / 60)} min ${String(sec % 60).padStart(2, "0")} s`; }
+  const min = Math.floor(ms / 6e4), h = Math.floor(min / 60), g = Math.floor(h / 24);
+  return g ? `${g} g ${h % 24} h` : `${h} h ${min % 60} min`;
 }
+// Riquadro scadenza delle aste: blu oltre 24 ore, arancione sotto 24 ore, rosso lampeggiante sotto 1 ora; si aggiorna ogni secondo
+const classeScadenza = (t) => { const ms = new Date(t) - Date.now(); return ms <= 0 ? "finita" : ms < 36e5 ? "ora" : ms < 864e5 ? "giorno" : ""; };
+const testoScadenza = (t) => new Date(t) <= Date.now() ? "⏱️ asta finita" : `⏱️ ${quantoManca(t)}`;
+const giornoScadenza = (t) => "finisce " + new Date(t).toLocaleString("it-IT", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const riquadroScadenza = (t) => `<div class="scadenza ${classeScadenza(t)}" data-scade="${esc(t)}"><span>${testoScadenza(t)}</span><small>${giornoScadenza(t)}</small></div>`;
+setInterval(() => document.querySelectorAll("[data-scade]").forEach((el) => {
+  el.className = "scadenza " + classeScadenza(el.dataset.scade);
+  el.firstElementChild.textContent = testoScadenza(el.dataset.scade);
+}), 1000);
 const AVVISO = "avviso ricerca"; // righe create dalle email di Subito: dicono solo quanti annunci nuovi ci sono
 
 // ------------------------------------------------------------ login
@@ -295,6 +312,7 @@ async function mostraOfferte() {
         <div class="riga">
           <div class="info">
             <a class="titolo" href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.titolo)}</a>
+            ${eAsta(a) && a.scade_il ? riquadroScadenza(a.scade_il) : ""}
             <div class="meta">
               <span class="chip">${esc(FONTI[a.fonte] ?? a.fonte)}</span>
               ${a.bundle ? (a.bundle_pezzi ?? []).map((p) => `<span class="chip">${esc(p.nome ?? nomeRicerca[p.ricerca_id] ?? "?")}${p.rif ? ` · ${euro(p.rif)}` : ""}</span>`).join("") || `<span class="chip">pezzi non riconosciuti</span>`
@@ -312,7 +330,6 @@ async function mostraOfferte() {
             : sconto(a) == null ? "" : sconto(a) >= 0 ? `<div class="sconto" style="text-align:right">−${Math.round(sconto(a))}% sul riferimento · risparmi ${euro(rif[a.ricerca_id] - a.totale)}</div>`
               : `<div class="meta neg" style="text-align:right">+${Math.round(-sconto(a))}% sopra il riferimento</div>`}`}
             ${daTrattare(a) ? `<div style="text-align:right"><span class="chip att">🤝 Da trattare · proponi ${euro(maxDi[a.ricerca_id])}</span></div>` : ""}
-            ${eAsta(a) && a.scade_il ? `<div class="meta ${new Date(a.scade_il) - Date.now() < 36e5 ? "neg" : "att"}" style="text-align:right">⏱️ finisce tra ${quantoManca(a.scade_il)} (${quando(a.scade_il)})</div>` : ""}
           </div>
         </div>
         <div class="azioni" data-fonte="${esc(a.fonte)}" data-id="${esc(a.id_esterno)}">
