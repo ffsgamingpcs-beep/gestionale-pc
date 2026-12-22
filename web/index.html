@@ -1023,7 +1023,7 @@ function leggiCodicePrezzi(testo) {
 }
 
 // Applica un nuovo riferimento e lo registra, con i valori di prima per poter tornare indietro
-async function applicaRiferimento(r, nuovo, { builder, analisiId, da, nota }) {
+async function applicaRiferimento(r, nuovo, { builder, analisiId, da, nota, origine = "claude" }) {
   const modello = modelli.find((m) => m.id === r.modello_id);
   const prima = builder && modello ? Number(modello.valore_usato) : null;
   const { error } = await db.from("ricerche").update({ prezzo_rif: nuovo }).eq("id", r.id);
@@ -1032,7 +1032,7 @@ async function applicaRiferimento(r, nuovo, { builder, analisiId, da, nota }) {
   const registro = { stato: "applicata", rif_applicato: nuovo, applicata_da: da, applicata_il: new Date().toISOString(), valore_builder_prima: prima };
   const { error: e2 } = analisiId
     ? await db.from("analisi_prezzi").update(registro).eq("id", analisiId)
-    : await db.from("analisi_prezzi").insert({ ...registro, ricerca_id: r.id, origine: "claude", rif_attuale: r.prezzo_rif, rif_proposto: nuovo, note: nota ?? null });
+    : await db.from("analisi_prezzi").insert({ ...registro, ricerca_id: r.id, origine, rif_attuale: r.prezzo_rif, rif_proposto: nuovo, note: nota ?? null });
   return e2;
 }
 const mediana = (x) => (x == null ? "–" : euro(x));
@@ -1077,6 +1077,10 @@ async function mostraMercato() {
         <label>almeno <input type="number" id="arMin" min="1" value="${impostazioni.auto_rif_min_annunci ?? 10}" style="width:70px"> annunci validi</label>
         <label>cambio al massimo del <input type="number" id="arVar" min="0" max="100" value="${impostazioni.auto_rif_max_variazione ?? 10}" style="width:70px"> %</label>
       </div>
+      <div class="filtri" style="margin-top:8px">
+        <label>Riferimento automatico = media degli annunci in vendita meno <input type="number" id="rsPct" min="0" max="50" step="0.5" value="${impostazioni.rif_sotto_media_pct ?? 2.5}" style="width:70px"> %</label>
+      </div>
+      <p class="meta" style="margin:4px 0 0">Come media si usa la mediana degli annunci usati in vendita su eBay, tolti i prezzi fuori scala (la media semplice viene gonfiata da pochi annunci carissimi). Il risultato è arrotondato all'euro. Vale per le proposte e per il pulsante "Imposta riferimento automatico".</p>
     </div>
     <div class="card" style="border-left:4px solid var(--warn)">
       <b>🔬 Analisi approfondita</b> <span class="meta">· Claude in chat: eBay venduti, Subito, Amazon</span>
@@ -1097,7 +1101,9 @@ async function mostraMercato() {
       <button class="b" id="mkNessuno">Deseleziona tutti</button>
       <button class="b" id="mkVecchi">Seleziona quelli non controllati da 30 giorni</button>
       <button class="b p" id="mkInRicerche">📥 Aggiorna prezzi in Ricerche (selezionati)</button>
+      <button class="b p" id="mkRifAuto">🎯 Imposta riferimento automatico (selezionati)</button>
     </div>
+    <div id="mkPannello"></div>
     <div style="overflow-x:auto"><table>
       <tr><th></th><th>Componente</th><th>Riferimento attuale</th><th>eBay venduti</th><th>eBay in vendita</th><th>Subito</th><th>Amazon nuovo</th><th>Proposto</th><th></th></tr>
       ${ricerche.map((r) => {
@@ -1202,6 +1208,51 @@ async function mostraMercato() {
     if (errori.length) alert("Alcuni non sono stati aggiornati:\n" + errori.join("\n"));
     await ricaricaPrezzi();
   };
+  // Riferimento automatico: mediana degli annunci in vendita meno rif_sotto_media_pct, per i componenti spuntati
+  $("#mkRifAuto").onclick = () => {
+    const pct = Number(impostazioni.rif_sotto_media_pct ?? 2.5);
+    const sconto = Number(impostazioni.sconto_minimo_percento ?? 15);
+    const minimo = Number(impostazioni.auto_rif_min_annunci ?? 10);
+    const sel = scelti();
+    if (!sel.length) return alert("Spunta prima i componenti nella tabella.");
+    const righe = sel.map((r) => {
+      const a = analisi.find((x) => x.ricerca_id === r.id && x.ebay_in_vendita != null && (x.ebay_in_vendita_n ?? 0) > 0);
+      if (!a) return { r, a: null };
+      const nuovo = Math.round(Number(a.ebay_in_vendita) * (1 - pct / 100));
+      return { r, a, nuovo, n: a.ebay_in_vendita_n, pochi: a.ebay_in_vendita_n < minimo,
+        max: r.prezzo_max_auto !== false ? Math.round(nuovo * (1 - sconto / 100)) : Number(r.prezzo_max) };
+    });
+    $("#mkPannello").innerHTML = `<div class="card" style="border-left:4px solid var(--acc)">
+      <b>🎯 Riferimento automatico: mediana in vendita −${String(pct).replace(".", ",")}%</b>
+      <p class="meta">Controlla e togli la spunta a quelli che non vuoi cambiare. Quelli con meno di ${minimo} annunci sono segnalati e non spuntati; quelli senza dati non cambiano. Ogni cambio va nel registro con "Torna indietro".</p>
+      <table><tr><th></th><th>Componente</th><th>Annunci</th><th>Mediana in vendita</th><th>Riferimento</th><th>Prezzo max</th></tr>
+      ${righe.map((x) => !x.a
+        ? `<tr><td></td><td>${esc(x.r.nome)}</td><td colspan="4" class="meta">nessun dato: lancia l'analisi veloce, non cambia</td></tr>`
+        : `<tr><td><input type="checkbox" data-auto="${x.r.id}" ${x.pochi || x.nuovo === Number(x.r.prezzo_rif) ? "" : "checked"}></td>
+            <td>${esc(x.r.nome)}${x.pochi ? ` <span class="att">⚠️ pochi annunci</span>` : ""}<div class="meta">dati del ${quando(x.a.creata_il)}</div></td>
+            <td>${x.n}</td><td>${euro(x.a.ebay_in_vendita)}</td>
+            <td>${euro(x.r.prezzo_rif)} → <b>${euro(x.nuovo)}</b></td>
+            <td>${x.r.prezzo_max_auto !== false ? `${euro(x.r.prezzo_max)} → <b>${euro(x.max)}</b>` : `${euro(x.max)} <span class="meta">Manuale, resta</span>`}</td></tr>`).join("")}
+      </table>
+      <div class="azioni" style="margin-top:8px"><button class="b p" id="autoApplica">Applica ai componenti spuntati</button> <button class="b" id="autoChiudi">Annulla</button></div>
+    </div>`;
+    $("#autoChiudi").onclick = () => ($("#mkPannello").innerHTML = "");
+    $("#autoApplica").onclick = async (e) => {
+      const da = righe.filter((x) => x.a && $(`[data-auto="${x.r.id}"]`)?.checked);
+      if (!da.length) return alert("Nessun componente spuntato.");
+      e.target.disabled = true;
+      const builder = $("#mkBuilder").checked;
+      const errori = [];
+      for (const x of da) {
+        const error = await applicaRiferimento(x.r, x.nuovo, { builder, da: "francesco", origine: "server",
+          analisiId: x.a.stato === "proposta" ? x.a.id : null,
+          nota: `Riferimento automatico: mediana in vendita ${x.a.ebay_in_vendita} € (${x.n} annunci) −${String(pct).replace(".", ",")}%` });
+        if (error) errori.push(`${x.r.nome}: ${error.message}`);
+      }
+      if (errori.length) alert("Alcuni non sono stati aggiornati:\n" + errori.join("\n"));
+      await ricaricaPrezzi();
+    };
+  };
   const salvaImp = async (campo, valore) => {
     const { error } = await db.from("impostazioni").update({ [campo]: valore }).eq("id", 1);
     if (error) return alert("Errore: " + error.message);
@@ -1209,6 +1260,7 @@ async function mostraMercato() {
   };
   $("#arAttiva").onchange = (e) => salvaImp("auto_rif_attiva", e.target.checked);
   $("#arMin").onchange = (e) => Number(e.target.value) >= 1 && salvaImp("auto_rif_min_annunci", Math.round(Number(e.target.value)));
+  $("#rsPct").onchange = (e) => { const v = Number(e.target.value); if (v >= 0 && v <= 50) salvaImp("rif_sotto_media_pct", v); else alert("Scrivi una percentuale tra 0 e 50."); };
   $("#arVar").onchange = (e) => Number(e.target.value) >= 0 && salvaImp("auto_rif_max_variazione", Number(e.target.value));
   $("#applicaCodice").onclick = async () => {
     const { errore, validi, scartati } = leggiCodicePrezzi($("#codicePrezzi").value);
