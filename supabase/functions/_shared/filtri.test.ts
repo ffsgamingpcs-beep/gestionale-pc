@@ -47,3 +47,16 @@ console.log("tutti i test passati");
   if (perRicambi({ conditionId: "3000", condition: "Usato" })) throw new Error("usato");
   console.log("ricambi ok");
 }
+{
+  const { varianteGiusta, paroleChiave } = await import("./filtri.ts");
+  const v = (cap: string, p: string) => ({ itemId: cap, price: { value: p }, localizedAspects: [{ name: "Capacità di archiviazione", value: cap }] });
+  const gruppo = [v("1 TB", "250"), v("2 TB", "400"), v("4 TB", "700")];
+  if (varianteGiusta(gruppo, "ssd (nvme, m.2) 4tb")?.itemId !== "4 TB") throw new Error("4tb");
+  if (varianteGiusta([v("1 TB", "250"), v("2 TB", "400")], "ssd (nvme, m.2) 4tb") !== null) throw new Error("manca 4tb");
+  const colori = [{ itemId: "a", price: { value: "300" }, localizedAspects: [{ value: "Nero" }] }, { itemId: "b", price: { value: "280" }, localizedAspects: [{ value: "Bianco" }] }];
+  if (varianteGiusta(colori, "rtx 3080")?.itemId !== "b") throw new Error("colori");
+  if (JSON.stringify(paroleChiave("rx 9060 xt (16gb, 16)")) !== JSON.stringify([["9060"], ["16gb", "16"]])) throw new Error("chiavi " + JSON.stringify(paroleChiave("rx 9060 xt (16gb, 16)")));
+  const ram = [{ itemId: "x", price: { value: "50" }, localizedAspects: [{ value: "16 GB" }, { value: "DDR4" }] }, { itemId: "y", price: { value: "90" }, localizedAspects: [{ value: "32 GB" }, { value: "DDR4" }] }];
+  if (varianteGiusta(ram, "ddr4 32gb (sodimm, so-dimm)")?.itemId !== "y") throw new Error("ram");
+  console.log("varianti ok");
+}

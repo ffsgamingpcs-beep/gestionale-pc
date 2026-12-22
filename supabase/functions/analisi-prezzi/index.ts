@@ -58,6 +58,8 @@ async function prezziInVendita(token: string, r: Ricerca, imp: Impostazioni): Pr
   return ((await res.json()).itemSummaries ?? [])
     // i pezzi rotti abbasserebbero le proposte
     .filter((it: unknown) => !perRicambi(it))
+    // inserzioni con varianti (1/2/4 TB...): il prezzo mostrato è della più economica, quindi fuori dal campione
+    .filter((it: { itemGroupHref?: string; itemId?: string }) => !it.itemGroupHref && /\|0$/.test(it.itemId ?? "|0"))
     .map(daEbay)
     .filter((a: { titolo: string }) => corrisponde(a.titolo, r.query) && !escluso(a.titolo, conPc, imp))
     .map((a: { prezzo: number; spedizione: number | null }) => a.prezzo + (a.spedizione ?? 0));

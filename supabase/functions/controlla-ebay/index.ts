@@ -5,7 +5,7 @@
 // Segreti richiesti (supabase secrets set ...): EBAY_CLIENT_ID, EBAY_CLIENT_SECRET.
 // SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY sono forniti da Supabase.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { daEbay, type Impostazioni, perRicambi, type Ricerca, valuta } from "../_shared/filtri.ts";
+import { daEbay, type Impostazioni, perRicambi, type Ricerca, valuta, varianteGiusta } from "../_shared/filtri.ts";
 import { corrisponde } from "../ricevi-email/estrai.ts";
 
 const EBAY_TOKEN_URL = "https://api.ebay.com/identity/v1/oauth2/token";
@@ -41,8 +41,34 @@ async function cercaEbay(token: string, r: Ricerca, aste: boolean) {
   }).toString();
   const res = await fetch(url, { headers: intestazioni(token) });
   if (!res.ok) throw new Error(`ricerca '${r.nome}'${aste ? " (aste)" : ""}: ${res.status}`);
-  // niente pezzi "per ricambi o non funzionanti"
-  return ((await res.json()).itemSummaries ?? []).filter((it: unknown) => !perRicambi(it)).map(daEbay);
+  // niente pezzi "per ricambi o non funzionanti"; i dati grezzi servono per le varianti
+  return ((await res.json()).itemSummaries ?? []).filter((it: unknown) => !perRicambi(it));
+}
+
+// Inserzioni con varianti (es. SSD 1/2/4 TB): la ricerca mostra il prezzo della più economica,
+// quindi si leggono le varianti (una chiamata per gruppo, con un tetto per giro) e si tiene quella giusta.
+const MAX_GRUPPI_PER_GIRO = 20;
+const nuoviVisti: { gruppo: string }[] = []; // "gruppo|ricerca" valutati in questo giro
+// deno-lint-ignore no-explicit-any
+async function varianteDaGruppo(token: string, it: any, r: Ricerca, cache: Map<string, any[] | null>, visti: Set<string>): Promise<any | null> {
+  // id "v1|<inserzione>|<variante>": una variante diversa da 0 vuol dire inserzione con varianti
+  const [, gruppo, variante] = String(it.itemId ?? "").split("|");
+  const href: string | undefined = it.itemGroupHref ??
+    (variante && variante !== "0" ? `https://api.ebay.com/buy/browse/v1/item/get_items_by_item_group?item_group_id=${gruppo}` : undefined);
+  if (!href) return it;
+  // letto nelle ultime 24 ore: la variante giusta, se c'era, è già tra le offerte
+  const chiave = `${gruppo}|${r.id}`;
+  if (visti.has(chiave)) return null;
+  if (!cache.has(href)) {
+    if (cache.size >= MAX_GRUPPI_PER_GIRO) return null; // nel dubbio si scarta: lo riprova il giro dopo
+    const res = await fetch(href, { headers: intestazioni(token) });
+    cache.set(href, res.ok ? ((await res.json()).items ?? []) : null);
+  }
+  const varianti = cache.get(href);
+  if (!varianti) return null;
+  nuoviVisti.push({ gruppo: chiave });
+  const v = varianteGiusta(varianti.filter((x) => !perRicambi(x)), r.query);
+  return v ? { ...v, title: v.title ?? it.title } : null;
 }
 
 /** Rilegge da eBay le aste già salvate e ancora aperte: offerta attuale, numero di offerte, scadenza.
@@ -112,12 +138,22 @@ Deno.serve(async (req) => {
   const includiAste = (imp as Impostazioni).includi_aste;
   const giri = includiAste && giroAste ? [false, true] : [false];
   if (includiAste) await aggiornaAste(db, token, ricerche as Ricerca[], imp as Impostazioni, giroAste, errori);
+  // deno-lint-ignore no-explicit-any
+  const gruppi = new Map<string, any[] | null>();
+  const ieri = new Date(Date.now() - 24 * 3600_000).toISOString();
+  await db.from("ebay_gruppi_visti").delete().lt("visto_il", ieri);
+  const { data: giaVisti } = await db.from("ebay_gruppi_visti").select("gruppo");
+  nuoviVisti.length = 0; // la funzione può restare calda tra un giro e l'altro
+  const visti = new Set<string>((giaVisti ?? []).map((g: { gruppo: string }) => g.gruppo));
   for (const r of ricerche as Ricerca[]) for (const aste of giri) {
     try {
       const righe = [];
-      for (const a of await cercaEbay(token, r, aste)) {
+      for (const grezzo of await cercaEbay(token, r, aste)) {
         // eBay cerca in modo largo (es. "3080" in un giocattolo): il titolo deve contenere tutte le parole della ricerca
-        if (!corrisponde(a.titolo, r.query)) continue;
+        if (!corrisponde(grezzo.title ?? "", r.query)) continue;
+        const it = await varianteDaGruppo(token, grezzo, r, gruppi, visti);
+        if (!it) continue;
+        const a = daEbay(it);
         const v = valuta(a, r, imp as Impostazioni);
         if (v) righe.push({ ...a, ...v, ricerca_id: r.id });
       }
@@ -133,5 +169,8 @@ Deno.serve(async (req) => {
       errori.push(String(e));
     }
   }
-  return new Response(JSON.stringify({ nuovi, errori }), { headers: { "Content-Type": "application/json" } });
+  // gruppi letti in questo giro (anche quelli scartati), per ricerca: non si rileggono per 24 ore.
+  // Le ricerche diverse dello stesso gruppo nello stesso giro usano la cache in memoria.
+  if (nuoviVisti.length) await db.from("ebay_gruppi_visti").upsert(nuoviVisti, { onConflict: "gruppo" });
+  return new Response(JSON.stringify({ nuovi, gruppi_letti: gruppi.size, errori }), { headers: { "Content-Type": "application/json" } });
 });
