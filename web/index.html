@@ -1005,6 +1005,8 @@ function linkDaUsare(p) {
 const MAX_COMPONENTI_RICERCA = 3;
 // Prezzo massimo automatico per cercare = riferimento + percentuale (0 = il riferimento stesso). Sopra il massimo consigliato
 // per comprare (prezzo max della ricerca) gli annunci sono "da trattare".
+// Prezzo minimo automatico: 40% del riferimento (come la soglia di eBay sul server), toglie scatole, cavi e accessori in cima all'ordine per prezzo
+const minRicerca = (r) => Number(r.prezzo_rif) > 0 ? Math.round(Number(r.prezzo_rif) * 0.4) : "";
 const maxRicerca = (r) => Math.round(Number(r.prezzo_rif) * (1 + Number(impostazioni.cerca_sopra_rif_pct ?? 0) / 100));
 
 function bloccoComponente(p, ricerca, numero) {
@@ -1038,7 +1040,12 @@ function richiestaPerClaude(voci) {
 }
 
 function mostraCerca() {
-  const salvati = JSON.parse(localStorage.getItem("cercaSubito3") || "{}");
+  // cercaSubito4: come la 3, ma con il prezzo minimo automatico (40% del riferimento) dove era vuoto
+  const salvati = JSON.parse(localStorage.getItem("cercaSubito4") || "null") ?? Object.fromEntries(
+    Object.entries(JSON.parse(localStorage.getItem("cercaSubito3") || "{}")).map(([id, v]) => {
+      const r = ricerche.find((x) => String(x.id) === id);
+      return [id, v.min === "" && r ? { ...v, min: minRicerca(r) } : v];
+    }));
   const el = $("#tab-cerca");
   el.innerHTML = `
     <div class="card">
@@ -1116,14 +1123,14 @@ function mostraCerca() {
     $("#csApri").innerHTML = linkDaUsare(p).map(([url, nome, sito]) =>
       `<a class="b" style="text-decoration:none;display:inline-block;margin:0 6px 6px 0" target="_blank" rel="noopener" href="${esc(url)}">↗️ ${sito}${nome ? ": " + esc(nome) : ""}</a>`).join("");
     const sel = $("#csRicerca").value;
-    if (sel) { salvati[sel] = leggi(); localStorage.setItem("cercaSubito3", JSON.stringify(salvati)); }
+    if (sel) { salvati[sel] = leggi(); localStorage.setItem("cercaSubito4", JSON.stringify(salvati)); }
   };
   const compila = () => {
     const r = ricercaScelta();
     const p = (r && salvati[r.id]) || {
       parole: r ? alternative(r.query).join(" | ") : "",
       escludi: r ? (r.escludi ?? []).join(", ") : "",
-      min: "", max: r ? maxRicerca(r) : "", zona: "veneto/verona", ordine: "priceasc", consegna: "tutti", note: "",
+      min: r ? minRicerca(r) : "", max: r ? maxRicerca(r) : "", zona: "veneto/verona", ordine: "priceasc", consegna: "tutti", note: "",
     };
     $("#csParole").value = p.parole; $("#csEscludi").value = p.escludi; $("#csMin").value = p.min; $("#csMax").value = p.max;
     $("#csZona").value = p.zona; $("#csOrdine").value = p.ordine; $("#csConsegna").value = p.consegna ?? "tutti"; $("#csNote").value = p.note;
