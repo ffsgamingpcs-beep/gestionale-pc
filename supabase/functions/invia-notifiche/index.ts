@@ -2,6 +2,7 @@
 // - da pg_cron ogni 5 minuti (header x-cron-secret): una sola notifica con tutte le offerte nuove non ancora notificate.
 //   Cosa notificare lo sceglie Francesco dal gestionale: impostazioni.push_fonti (store), push_tipi (offerta, asta,
 //   bundle, avviso), push_sconto_min (% rispetto al riferimento) e ricerche.push_attivo (per componente).
+//   Aste salvate (interessante) in scadenza: avviso agli anticipi in impostazioni.push_aste_anticipi, se push_aste_salvate.
 //   Nessuna pausa notturna: Francesco usa il "non disturbare" del telefono.
 // - dal gestionale con { "prova": true } e l'utente loggato (in utenti_autorizzati): notifica di prova ai suoi dispositivi.
 // Le chiavi VAPID stanno in segreti_interni (vapid_privata / vapid_pubblica), leggibile solo lato server, mai nel repo.
@@ -70,10 +71,49 @@ Deno.serve(async (req) => {
     return risposta({ dispositivi: (iscrizioni ?? []).length, ...esito });
   }
 
-  const { data: imp } = await db.from("impostazioni").select("push_attive, push_fonti, push_tipi, push_sconto_min").eq("id", 1).single();
+  const { data: imp } = await db.from("impostazioni")
+    .select("push_attive, push_fonti, push_tipi, push_sconto_min, push_aste_salvate, push_aste_anticipi").eq("id", 1).single();
   const { data: ricerche } = await db.from("ricerche").select("id, push_attivo, prezzo_max");
-  const senzaPush = new Set((ricerche ?? []).filter((r: { push_attivo: boolean }) => r.push_attivo === false).map((r: { id: number }) => r.id));
   const maxDi = new Map<number, number>((ricerche ?? []).map((r: { id: number; prezzo_max: number }) => [r.id, Number(r.prezzo_max)]));
+
+  // Aste salvate (segnate interessante) in scadenza: un avviso per ogni anticipo scelto (es. 60 e 15 minuti), mai ripetuto.
+  // Interruttore a parte (push_aste_salvate): non dipende da store, tipi, sconto o componente.
+  const aste = { avvisate: 0, inviate: 0, errori: [] as string[] };
+  const anticipi = ((imp?.push_aste_anticipi ?? [60, 15]) as number[]).map(Number).filter((n) => n > 0);
+  if (imp?.push_attive !== false && imp?.push_aste_salvate !== false && anticipi.length) {
+    const ora = Date.now();
+    const { data: salvate } = await db.from("annunci")
+      .select("fonte, id_esterno, titolo, url, totale, num_offerte, scade_il, ricerca_id, avvisi_asta")
+      .eq("tipo", "asta").eq("stato", "interessante")
+      .gt("scade_il", new Date(ora).toISOString())
+      .lte("scade_il", new Date(ora + Math.max(...anticipi) * 60_000).toISOString());
+    for (const a of (salvate ?? []) as Record<string, unknown>[]) {
+      const mancano = (new Date(String(a.scade_il)).getTime() - ora) / 60_000;
+      const giaFatti = (a.avvisi_asta ?? []) as number[];
+      const dovuti = anticipi.filter((t) => mancano <= t);
+      if (!dovuti.some((t) => !giaFatti.includes(t))) continue;
+      const min = Math.max(1, Math.round(mancano));
+      const max = maxDi.get(Number(a.ricerca_id));
+      const offerta = a.totale !== null ? `offerta ${euro(a.totale)}` + (a.num_offerte != null ? ` (${a.num_offerte} offerte)` : "") : "offerta non nota";
+      const confronto = max === undefined || !Number.isFinite(max) ? ""
+        : a.totale !== null && Number(a.totale) > max ? ` · SOPRA il tuo massimo di ${euro(max)}` : ` · tuo massimo ${euro(max)}`;
+      // senza dispositivi iscritti non si segna nulla: l'avviso parte appena il telefono si iscrive
+      if (!(iscrizioni ?? []).length) continue;
+      const esitoAsta = await invia({
+        title: `Asta in scadenza tra ${min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`}`,
+        body: `${corto(String(a.titolo), 60)}: ${offerta}${confronto}`,
+        url: String(a.url || "./#aste"),
+        tag: `asta-${a.id_esterno}`,
+      });
+      aste.inviate += esitoAsta.inviate;
+      aste.errori.push(...esitoAsta.errori);
+      aste.avvisate++;
+      await db.from("annunci").update({ avvisi_asta: [...new Set([...giaFatti, ...dovuti])] })
+        .eq("fonte", a.fonte).eq("id_esterno", a.id_esterno);
+    }
+  }
+
+  const senzaPush = new Set((ricerche ?? []).filter((r: { push_attivo: boolean }) => r.push_attivo === false).map((r: { id: number }) => r.id));
   // "Da trattare": annunci a prezzo fisso (non bundle) sopra il prezzo massimo della ricerca, salvati dalle ricerche
   // su Subito/FB/Vinted. Francesco non li vuole nelle notifiche.
   const daTrattare = (a: Record<string, unknown>) =>
@@ -114,5 +154,5 @@ Deno.serve(async (req) => {
       await db.from("annunci").update({ notificato: true }).eq("fonte", fonte).in("id_esterno", ids.slice(i, i + 100));
     }
   }
-  return risposta({ guardati: tutti.length, in_notifica: daAvvisare.length, dispositivi: (iscrizioni ?? []).length, ...esito });
+  return risposta({ guardati: tutti.length, in_notifica: daAvvisare.length, dispositivi: (iscrizioni ?? []).length, ...esito, aste_salvate: aste });
 });

@@ -76,18 +76,23 @@ async function varianteDaGruppo(token: string, it: any, r: Ricerca, cache: Map<s
 /** Rilegge da eBay le aste già salvate e ancora aperte: offerta attuale, numero di offerte, scadenza.
  *  tutte=false: solo quelle che finiscono entro un'ora (per stare nel limite giornaliero di chiamate eBay). */
 // deno-lint-ignore no-explicit-any
-async function aggiornaAste(db: any, token: string, ricerche: Ricerca[], imp: Impostazioni, tutte: boolean, errori: string[]) {
+async function aggiornaAste(
+  db: any, token: string, ricerche: Ricerca[], tutteRicerche: Ricerca[], imp: Impostazioni, tutte: boolean, soloSalvate: boolean, errori: string[],
+) {
   const adesso = new Date().toISOString();
   const traUnOra = new Date(Date.now() + 3600_000).toISOString();
   // aste finite e mai guardate: via dalla lista (quelle segnate interessante/comprato restano)
   await db.from("annunci").delete().eq("fonte", "ebay").eq("tipo", "asta").eq("stato", "nuovo").lt("scade_il", adesso);
   let q = db.from("annunci").select("id_esterno, ricerca_id, stato")
-    .eq("fonte", "ebay").eq("tipo", "asta").in("stato", ["nuovo", "interessante"]);
+    .eq("fonte", "ebay").eq("tipo", "asta").in("stato", soloSalvate ? ["interessante"] : ["nuovo", "interessante"]);
   q = tutte ? q.or(`scade_il.is.null,scade_il.gte.${adesso}`) : q.gte("scade_il", adesso).lte("scade_il", traUnOra);
   const { data: aperte } = await q;
   const perId = new Map(ricerche.map((r) => [r.id, r]));
+  // le aste salvate (interessante) si aggiornano fino alla fine anche se il componente è spento o in pausa:
+  // servono per gli avvisi di scadenza
+  const perIdTutte = new Map(tutteRicerche.map((r) => [r.id, r]));
   for (const salvata of aperte ?? []) {
-    const r = perId.get(salvata.ricerca_id);
+    const r = perId.get(salvata.ricerca_id) ?? (salvata.stato === "interessante" ? perIdTutte.get(salvata.ricerca_id) : undefined);
     if (!r) continue;
     const res = await fetch(`https://api.ebay.com/buy/browse/v1/item/${encodeURIComponent(salvata.id_esterno)}`, { headers: intestazioni(token) });
     if (res.status === 404) {
@@ -207,7 +212,7 @@ Deno.serve(async (req) => {
   if (!seg || req.headers.get("x-cron-secret") !== seg.valore) return new Response("non autorizzato", { status: 401 });
   const { data: imp, error: e1 } = await db.from("impostazioni").select("*").eq("id", 1).single();
   // solo i componenti per cui Francesco vuole offerte eBay (interruttore nella pagina Offerte);
-  // le aste già salvate di una ricerca spenta non si toccano
+  // le aste salvate (interessante) di una ricerca spenta si aggiornano lo stesso, vedi aggiornaAste
   const { data: ricerche, error: e2 } = await db.from("ricerche").select("*").eq("attiva", true).eq("ebay_attivo", true);
   if (e1 || e2) return new Response(JSON.stringify({ errore: (e1 ?? e2)!.message }), { status: 500 });
 
@@ -227,7 +232,9 @@ Deno.serve(async (req) => {
   const giroAste = new Date().getUTCMinutes() < 10 || new URL(req.url).searchParams.get("aste") === "1";
   const includiAste = (imp as Impostazioni).includi_aste;
   const giri = includiAste && giroAste ? [false, true] : [false];
-  if (includiAste) await aggiornaAste(db, token, ricerche as Ricerca[], imp as Impostazioni, giroAste, errori);
+  // con le aste spente si aggiornano comunque quelle salvate da Francesco
+  const { data: tutteRic } = await db.from("ricerche").select("*");
+  await aggiornaAste(db, token, ricerche as Ricerca[], (tutteRic ?? []) as Ricerca[], imp as Impostazioni, giroAste, !includiAste, errori);
   // deno-lint-ignore no-explicit-any
   const gruppi = new Map<string, any[] | null>();
   const ieri = new Date(Date.now() - 24 * 3600_000).toISOString();
