@@ -974,22 +974,36 @@ function linkDaUsare(p) {
     [linkSubito(p, modo, parole), [alt.length > 1 ? parole : "", modi.length > 1 ? nome : ""].filter(Boolean).join(", "), "Subito"])), ...fb];
 }
 
-function richiestaPerClaude(p, ricerca) {
+// Quanti componenti al massimo in una sola richiesta a Claude (cambia qui se serve)
+const MAX_COMPONENTI_RICERCA = 3;
+
+function bloccoComponente(p, ricerca, numero) {
   const links = linkDaUsare(p);
   return [
-    `Ricerca annunci per il gestionale (${sitiScelti(p).map((x) => NOMI_SITI[x] ?? x).join(" + ")})`,
-    `Componente: ${ricerca ? ricerca.nome + ` (ricerca n. ${ricerca.id})` : "ricerca personalizzata"}`,
+    `${numero ? numero + ". " : ""}Componente: ${ricerca ? ricerca.nome + ` (ricerca n. ${ricerca.id})` : "ricerca personalizzata"}`,
+    `Siti: ${sitiScelti(p).map((x) => NOMI_SITI[x] ?? x).join(", ")}`,
     ...links.map(([url, nome, sito]) => `Link ${sito}${nome ? ` (${nome})` : ""}: ${url}`),
     `Parole da cercare: ${p.parole}`,
     `Escludi annunci che contengono: ${p.escludi || "nessuna parola"}`,
     `Prezzo: ${p.min ? "da " + p.min + " € " : ""}fino a ${p.max || "?"} € spedizione inclusa`,
     `Consegna: ${CONSEGNE[p.consegna]}${p.consegna !== "spedizione" ? ` (ritiro in zona: ${ZONE[p.zona]})` : ""}`,
     p.note ? `Altre indicazioni: ${p.note}` : "",
+  ].filter((r) => r !== "");
+}
+
+// voci = [{ p, ricerca }]: uno o più componenti, ognuno con i suoi link e parametri
+function richiestaPerClaude(voci) {
+  const siti = [...new Set(voci.flatMap((v) => sitiScelti(v.p)))];
+  const piu = voci.length > 1;
+  return [
+    `Ricerca annunci per il gestionale (${siti.map((x) => NOMI_SITI[x] ?? x).join(" + ")})`,
+    piu ? `Componenti da cercare: ${voci.length}, uno alla volta` : "",
+    ...voci.flatMap((v, i) => ["", ...bloccoComponente(v.p, v.ricerca, piu ? i + 1 : 0)]),
     ``,
-    `Apri ${links.length > 1 ? "i link" : "il link"} con il browser, guarda gli annunci della prima pagina e scarta quelli che non sono proprio il componente cercato (portatili, pezzi rotti, ricambi, PC interi, modelli diversi). ` +
-    `Salva gli annunci validi nel gestionale (tabella annunci, fonte subito, facebook o vinted, tipo "ricerca Claude") e dimmi i 3 migliori con il link. ` +
+    `Per ogni componente apri i suoi link con il browser, uno alla volta, guarda gli annunci della prima pagina e scarta quelli che non sono proprio il componente cercato (portatili, pezzi rotti, ricambi, PC interi, modelli diversi). ` +
+    `Salva gli annunci validi nel gestionale (tabella annunci, fonte subito, facebook o vinted, tipo "ricerca Claude", con il numero di ricerca di quel componente) e dimmi i 3 migliori${piu ? " per ogni componente" : ""} con il link. ` +
     `Su Facebook e Vinted non accedere all'account (chiudi gli inviti a iscriverti), apri solo la prima pagina; su Facebook controlla nell'annuncio se c'è la spedizione, su Vinted conta spedizione e protezione acquisti nel totale. Non contattare venditori e non comprare niente.`,
-  ].filter((r) => r !== "").join("\n");
+  ].filter((r, i, a) => r !== "" || (i > 0 && a[i - 1] !== "")).join("\n");
 }
 
 function mostraCerca() {
@@ -1027,8 +1041,16 @@ function mostraCerca() {
       </div>
       <div class="azioni">
         <span id="csApri"></span>
-        <button class="b p" id="csClaude">🤖 Chiedi a Claude</button>
-        <span class="meta" id="csEsito"></span>
+      </div>
+      <div class="card" style="margin:10px 0 0;background:var(--bg2, transparent)">
+        <b>Componenti nella richiesta a Claude</b> <span class="meta">(massimo ${MAX_COMPONENTI_RICERCA})</span>
+        <p class="meta" style="margin:4px 0">Prepara un componente qui sopra e premi "➕ Aggiungi": poi scegline un altro. Se la lista è vuota, Claude cerca solo il componente qui sopra.</p>
+        <div id="csLista"></div>
+        <div class="azioni" style="margin-top:6px">
+          <button class="b" id="csAggiungi">➕ Aggiungi questo componente</button>
+          <button class="b p" id="csClaude">🤖 Chiedi a Claude</button>
+          <span class="meta" id="csEsito"></span>
+        </div>
       </div>
       <details style="margin-top:10px"><summary class="meta">Vedi la richiesta che verrà copiata</summary><pre id="csAnteprima" style="white-space:pre-wrap;font-size:12px"></pre></details>
     </div>`;
@@ -1039,9 +1061,24 @@ function mostraCerca() {
     siti: [$("#csSubito").checked && "subito", $("#csFacebook").checked && "facebook", $("#csVinted").checked && "vinted"].filter(Boolean).join(","),
   });
   const ricercaScelta = () => ricerche.find((r) => String(r.id) === $("#csRicerca").value);
+  // lista dei componenti da cercare insieme, salvata nel browser
+  let lista = JSON.parse(localStorage.getItem("cercaLista") || "[]");
+  const salvaLista = () => localStorage.setItem("cercaLista", JSON.stringify(lista));
+  const vociDaChiedere = () => lista.length ? lista.map((v) => ({ p: v.p, ricerca: ricerche.find((r) => r.id === v.ricercaId) }))
+    : [{ p: leggi(), ricerca: ricercaScelta() }];
+  const disegnaLista = () => {
+    $("#csLista").innerHTML = lista.length ? lista.map((v, i) => {
+      const r = ricerche.find((x) => x.id === v.ricercaId);
+      return `<span class="chip" style="margin:0 6px 6px 0;display:inline-block">${i + 1}. ${esc(r?.nome ?? v.p.parole)} · fino a ${esc(v.p.max || "?")} € <button class="b" data-togli="${i}" style="padding:0 6px;margin-left:4px">✕</button></span>`;
+    }).join("") : `<span class="meta">Nessun componente in lista.</span>`;
+    $("#csAggiungi").disabled = lista.length >= MAX_COMPONENTI_RICERCA;
+    $("#csAggiungi").textContent = lista.length >= MAX_COMPONENTI_RICERCA ? `Lista piena (${MAX_COMPONENTI_RICERCA})` : "➕ Aggiungi questo componente";
+    $("#csClaude").textContent = lista.length > 1 ? `🤖 Chiedi a Claude (${lista.length} componenti)` : "🤖 Chiedi a Claude";
+    $("#csLista").querySelectorAll("[data-togli]").forEach((b) => b.onclick = () => { lista.splice(Number(b.dataset.togli), 1); salvaLista(); disegnaLista(); aggiorna(); });
+  };
   const aggiorna = () => {
     const p = leggi();
-    $("#csAnteprima").textContent = richiestaPerClaude(p, ricercaScelta());
+    $("#csAnteprima").textContent = richiestaPerClaude(vociDaChiedere());
     $("#csZona").disabled = p.consegna === "spedizione";
     // Un pulsante per ogni ricerca da aprire (con "tutti e 2" sono due)
     $("#csApri").innerHTML = linkDaUsare(p).map(([url, nome, sito]) =>
@@ -1062,11 +1099,19 @@ function mostraCerca() {
     aggiorna();
   };
   $("#csRicerca").onchange = compila;
+  $("#csAggiungi").onclick = () => {
+    const p = leggi(), r = ricercaScelta();
+    if (!p.parole.trim()) return alert("Scrivi cosa cercare.");
+    if (!p.siti) return alert("Scegli almeno un sito.");
+    if (lista.length >= MAX_COMPONENTI_RICERCA) return alert(`Al massimo ${MAX_COMPONENTI_RICERCA} componenti per richiesta.`);
+    if (r && lista.some((v) => v.ricercaId === r.id)) return alert(`${r.nome} è già nella lista.`);
+    lista.push({ ricercaId: r?.id ?? null, p }); salvaLista(); disegnaLista(); aggiorna();
+  };
   el.querySelectorAll("input, select:not(#csRicerca)").forEach((x) => (x.oninput = x.onchange = aggiorna));
   $("#csClaude").onclick = async () => {
-    if (!$("#csParole").value.trim()) return alert("Scrivi cosa cercare.");
-    if (!$("#csSubito").checked && !$("#csFacebook").checked && !$("#csVinted").checked) return alert("Scegli almeno un sito.");
-    const testo = richiestaPerClaude(leggi(), ricercaScelta());
+    if (!lista.length && !$("#csParole").value.trim()) return alert("Scrivi cosa cercare.");
+    if (!lista.length && !$("#csSubito").checked && !$("#csFacebook").checked && !$("#csVinted").checked) return alert("Scegli almeno un sito.");
+    const testo = richiestaPerClaude(vociDaChiedere());
     try {
       await navigator.clipboard.writeText(testo);
       $("#csEsito").textContent = "Richiesta copiata: incollala nella chat del progetto che si sta aprendo.";
@@ -1076,6 +1121,7 @@ function mostraCerca() {
     }
     window.open(CHAT_PROGETTO, "_blank", "noopener");
   };
+  disegnaLista();
   compila();
 }
 
