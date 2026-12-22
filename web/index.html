@@ -1082,6 +1082,7 @@ async function mostraMercato() {
       <button class="b" id="mkTutti">Seleziona tutti</button>
       <button class="b" id="mkNessuno">Deseleziona tutti</button>
       <button class="b" id="mkVecchi">Seleziona quelli non controllati da 30 giorni</button>
+      <button class="b p" id="mkInRicerche">📥 Aggiorna prezzi in Ricerche (selezionati)</button>
     </div>
     <div style="overflow-x:auto"><table>
       <tr><th></th><th>Componente</th><th>Riferimento attuale</th><th>eBay venduti</th><th>eBay in vendita</th><th>Subito</th><th>Amazon nuovo</th><th>Proposto</th><th></th></tr>
@@ -1160,6 +1161,33 @@ async function mostraMercato() {
     if (error) return alert("Errore: " + error.message);
     await ricaricaPrezzi();
   });
+  // Porta in Ricerche, tutte insieme, le proposte dei componenti spuntati (dopo una conferma con vecchio e nuovo valore)
+  $("#mkInRicerche").onclick = async () => {
+    const limite = Number(impostazioni.auto_rif_max_variazione ?? 10);
+    const minimo = Number(impostazioni.auto_rif_min_annunci ?? 10);
+    const righe = [];
+    for (const r of scelti()) {
+      const a = ultima[r.id];
+      const campo = a && el.querySelector(`[data-proposto="${a.id}"]`);
+      if (!campo) continue; // nessuna proposta in attesa (o dati insufficienti)
+      const nuovo = Number(campo.value);
+      if (!(nuovo > 0) || nuovo === Number(r.prezzo_rif)) continue;
+      const n = Math.max(a.ebay_venduti_n ?? 0, a.ebay_in_vendita_n ?? 0, a.subito_n ?? 0);
+      const var_ = Math.round(((nuovo - r.prezzo_rif) / r.prezzo_rif) * 100);
+      const avvisi = [n < minimo ? `pochi dati: ${n} annunci` : "", Math.abs(var_) > limite ? `cambio grande` : ""].filter(Boolean);
+      righe.push({ r, a, nuovo, testo: `${avvisi.length ? "⚠️ " : ""}${r.nome}: ${euro(r.prezzo_rif)} → ${euro(nuovo)} (${var_ > 0 ? "+" : ""}${var_}%)${avvisi.length ? " · " + avvisi.join(", ") : ""}${r.prezzo_max_auto === false ? " · Manuale: il prezzo max resta il tuo" : ""}` });
+    }
+    if (!righe.length) return alert("Nessun componente selezionato ha una proposta da applicare. Spunta i componenti con un valore nella colonna Proposto.");
+    if (!confirm(`Aggiorno questi riferimenti in Ricerche?\n\n${righe.map((x) => x.testo).join("\n")}\n\nOgni cambio finisce nel registro e si può annullare con "Torna indietro".`)) return;
+    const builder = $("#mkBuilder").checked;
+    const errori = [];
+    for (const { r, a, nuovo } of righe) {
+      const error = await applicaRiferimento(r, nuovo, { builder, analisiId: a.id, da: "francesco" });
+      if (error) errori.push(`${r.nome}: ${error.message}`);
+    }
+    if (errori.length) alert("Alcuni non sono stati aggiornati:\n" + errori.join("\n"));
+    await ricaricaPrezzi();
+  };
   const salvaImp = async (campo, valore) => {
     const { error } = await db.from("impostazioni").update({ [campo]: valore }).eq("id", 1);
     if (error) return alert("Errore: " + error.message);
