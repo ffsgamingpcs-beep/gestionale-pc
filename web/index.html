@@ -29,8 +29,8 @@
   .prezzo { font-size:20px; font-weight:700; white-space:nowrap; text-align:right; }
   .sconto { color:var(--ok); font-size:13px; font-weight:600; }
   .chip { display:inline-block; font-size:12px; padding:2px 8px; border-radius:99px; border:1px solid var(--bd); color:var(--mut); margin-right:4px; }
-  button.b { font:inherit; font-size:13px; padding:6px 10px; border-radius:8px; border:1px solid var(--bd); background:var(--card); color:var(--txt); cursor:pointer; }
-  button.b:hover { border-color:var(--acc); }
+  button.b, a.b { font:inherit; font-size:13px; padding:6px 10px; border-radius:8px; border:1px solid var(--bd); background:var(--card); color:var(--txt); cursor:pointer; }
+  button.b:hover, a.b:hover { border-color:var(--acc); }
   button.p { background:var(--acc); color:#fff; border-color:var(--acc); }
   .azioni { display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; }
   .filtri { display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; align-items:center; }
@@ -100,6 +100,7 @@
       <button data-tab="offerte" class="on">Offerte</button>
       <button data-tab="magazzino">Magazzino</button>
       <button data-tab="builder">Builder</button>
+      <button data-tab="cerca">Cerca su Subito</button>
       <button data-tab="ricerche">Ricerche</button>
     </nav>
     <span class="spazio"></span>
@@ -110,6 +111,7 @@
     <section id="tab-offerte"></section>
     <section id="tab-magazzino" hidden></section>
     <section id="tab-builder" hidden></section>
+    <section id="tab-cerca" hidden></section>
     <section id="tab-ricerche" hidden></section>
   </main>
 </div>
@@ -165,6 +167,7 @@ async function caricaTutto() {
   ricerche = r.data ?? [];
   modelli = m.data ?? [];
   if (i.data) impostazioni = i.data;
+  mostraCerca();
   await Promise.all([mostraOfferte(), mostraMagazzino(), mostraRicerche()]);
   ascoltaNuoveOfferte();
 }
@@ -732,6 +735,131 @@ async function annullaPc(id) {
   await db.from("componenti").update({ pc_id: null }).eq("pc_id", id);
   await db.from("pc").delete().eq("id", id);
   mostraMagazzino();
+}
+
+// ------------------------------------------------------------ cerca su Subito
+// Costruisce il link di ricerca di Subito con i tuoi parametri. "Chiedi a Claude" copia una richiesta
+// pronta da incollare nella chat del progetto: Claude apre il link, scarta gli annunci sbagliati
+// e mette quelli buoni nella pagina Offerte. Nessuna ricerca parte da sola.
+const CHAT_PROGETTO = "https://claude.ai/code/project/chan_01Un1A1Uf6k54VfNzbU78RNm";
+const ZONE = {
+  "veneto/verona": "Provincia di Verona",
+  "veneto": "Veneto",
+  "italia": "Tutta Italia",
+};
+
+const CONSEGNE = { tutti: "Ritiro a mano e spedizione", ritiro: "Solo ritiro a mano", spedizione: "Solo spedizione" };
+
+// Ritiro a mano: annunci della zona scelta. Spedizione: annunci spedibili da tutta Italia (filtro shp di Subito).
+function linkSubito(p, modo) {
+  const [regione, provincia] = (modo === "spedizione" ? "italia" : p.zona).split("/");
+  const percorso = `https://www.subito.it/annunci-${regione}/vendita/informatica/${provincia ? provincia + "/" : ""}`;
+  const q = new URLSearchParams({ q: p.parole.trim() });
+  if (p.min) q.set("ps", p.min);
+  if (p.max) q.set("pe", p.max);
+  if (modo === "spedizione") q.set("shp", "true");
+  q.set("order", p.ordine);
+  return percorso + "?" + q.toString();
+}
+
+function linkDaUsare(p) {
+  return p.consegna === "tutti" ? [["ritiro", "Ritiro a mano"], ["spedizione", "Con spedizione"]]
+    : [[p.consegna, p.consegna === "ritiro" ? "Ritiro a mano" : "Con spedizione"]];
+}
+
+function richiestaPerClaude(p, ricerca) {
+  const links = linkDaUsare(p);
+  return [
+    `Ricerca Subito per il gestionale`,
+    `Componente: ${ricerca ? ricerca.nome + ` (ricerca n. ${ricerca.id})` : "ricerca personalizzata"}`,
+    ...links.map(([modo, nome]) => `Link (${nome.toLowerCase()}): ${linkSubito(p, modo)}`),
+    `Parole da cercare: ${p.parole}`,
+    `Escludi annunci che contengono: ${p.escludi || "nessuna parola"}`,
+    `Prezzo: ${p.min ? "da " + p.min + " € " : ""}fino a ${p.max || "?"} € spedizione inclusa`,
+    `Consegna: ${CONSEGNE[p.consegna]}${p.consegna !== "spedizione" ? ` (ritiro in zona: ${ZONE[p.zona]})` : ""}`,
+    p.note ? `Altre indicazioni: ${p.note}` : "",
+    ``,
+    `Apri ${links.length > 1 ? "i link" : "il link"} con il browser, guarda gli annunci della prima pagina e scarta quelli che non sono proprio il componente cercato (portatili, pezzi rotti, ricambi, PC interi, modelli diversi). ` +
+    `Salva gli annunci validi nel gestionale (tabella annunci, fonte subito, tipo "ricerca Claude") e dimmi i 3 migliori con il link. Non contattare venditori e non comprare niente.`,
+  ].filter((r) => r !== "").join("\n");
+}
+
+function mostraCerca() {
+  const salvati = JSON.parse(localStorage.getItem("cercaSubito") || "{}");
+  const el = $("#tab-cerca");
+  el.innerHTML = `
+    <div class="card">
+      <h2 class="sez" style="margin-top:0">🔎 Cerca su Subito</h2>
+      <p class="meta">Scegli il componente e i parametri. "Apri su Subito" ti porta ai risultati filtrati (con ritiro e spedizione insieme sono due ricerche: una nella tua zona, una sugli annunci spediti da tutta Italia). "Chiedi a Claude" copia una richiesta pronta: incollala nella chat del progetto e Claude controlla gli annunci per te e mette quelli buoni nella pagina Offerte (serve il PC acceso con l'app Claude aperta).</p>
+      <div class="filtri" style="margin-top:12px">
+        <select id="csRicerca" style="min-width:220px">
+          <option value="">— ricerca personalizzata —</option>
+          ${ricerche.map((r) => `<option value="${r.id}">${esc(r.nome)}</option>`).join("")}
+        </select>
+      </div>
+      <div class="filtri">
+        <label style="flex:1;min-width:220px">Parole da cercare<br><input id="csParole" style="width:100%" placeholder="es. rtx 4070 super"></label>
+        <label style="flex:1;min-width:220px">Parole da escludere (separate da virgola)<br><input id="csEscludi" style="width:100%" placeholder="es. laptop, rotta, ricambi"></label>
+      </div>
+      <div class="filtri">
+        <label>Prezzo min €<br><input id="csMin" type="number" style="width:100px"></label>
+        <label>Prezzo max €<br><input id="csMax" type="number" style="width:100px"></label>
+        <label>Consegna<br><select id="csConsegna">${Object.entries(CONSEGNE).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
+        <label>Zona per il ritiro<br><select id="csZona">${Object.entries(ZONE).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
+        <label>Ordina per<br><select id="csOrdine"><option value="priceasc">Prezzo più basso</option><option value="datedesc">Più recenti</option></select></label>
+      </div>
+      <div class="filtri">
+        <label style="flex:1">Altre indicazioni per Claude (facoltativo)<br><input id="csNote" style="width:100%" placeholder="es. solo modelli con 3 ventole, niente versioni blower"></label>
+      </div>
+      <div class="azioni">
+        <span id="csApri"></span>
+        <button class="b p" id="csClaude">🤖 Chiedi a Claude</button>
+        <span class="meta" id="csEsito"></span>
+      </div>
+      <details style="margin-top:10px"><summary class="meta">Vedi la richiesta che verrà copiata</summary><pre id="csAnteprima" style="white-space:pre-wrap;font-size:12px"></pre></details>
+    </div>`;
+
+  const leggi = () => ({
+    parole: $("#csParole").value, escludi: $("#csEscludi").value, min: $("#csMin").value, max: $("#csMax").value,
+    zona: $("#csZona").value, ordine: $("#csOrdine").value, consegna: $("#csConsegna").value, note: $("#csNote").value,
+  });
+  const ricercaScelta = () => ricerche.find((r) => String(r.id) === $("#csRicerca").value);
+  const aggiorna = () => {
+    const p = leggi();
+    $("#csAnteprima").textContent = richiestaPerClaude(p, ricercaScelta());
+    $("#csZona").disabled = p.consegna === "spedizione";
+    // Un pulsante per ogni ricerca da aprire (con "tutti e 2" sono due)
+    $("#csApri").innerHTML = linkDaUsare(p).map(([modo, nome]) =>
+      `<a class="b" style="text-decoration:none;display:inline-block;margin-right:6px" target="_blank" rel="noopener" href="${esc(linkSubito(p, modo))}">↗️ Apri su Subito${linkDaUsare(p).length > 1 ? ": " + nome.toLowerCase() : ""}</a>`).join("");
+    const sel = $("#csRicerca").value;
+    if (sel) { salvati[sel] = leggi(); localStorage.setItem("cercaSubito", JSON.stringify(salvati)); }
+  };
+  const compila = () => {
+    const r = ricercaScelta();
+    const p = (r && salvati[r.id]) || {
+      parole: r ? r.query.replace(/[(),]/g, " ").replace(/\s+/g, " ").trim() : "",
+      escludi: r ? (r.escludi ?? []).join(", ") : "",
+      min: "", max: r ? r.prezzo_max : "", zona: "veneto/verona", ordine: "priceasc", consegna: "tutti", note: "",
+    };
+    $("#csParole").value = p.parole; $("#csEscludi").value = p.escludi; $("#csMin").value = p.min; $("#csMax").value = p.max;
+    $("#csZona").value = p.zona; $("#csOrdine").value = p.ordine; $("#csConsegna").value = p.consegna ?? "tutti"; $("#csNote").value = p.note;
+    aggiorna();
+  };
+  $("#csRicerca").onchange = compila;
+  el.querySelectorAll("input, select:not(#csRicerca)").forEach((x) => (x.oninput = x.onchange = aggiorna));
+  $("#csClaude").onclick = async () => {
+    if (!$("#csParole").value.trim()) return alert("Scrivi cosa cercare.");
+    const testo = richiestaPerClaude(leggi(), ricercaScelta());
+    try {
+      await navigator.clipboard.writeText(testo);
+      $("#csEsito").textContent = "Richiesta copiata: incollala nella chat del progetto che si sta aprendo.";
+    } catch {
+      $("#csAnteprima").closest("details").open = true;
+      $("#csEsito").textContent = "Non riesco a copiare da solo: copia il testo qui sotto e incollalo nella chat del progetto.";
+    }
+    window.open(CHAT_PROGETTO, "_blank", "noopener");
+  };
+  compila();
 }
 
 // ------------------------------------------------------------ ricerche
