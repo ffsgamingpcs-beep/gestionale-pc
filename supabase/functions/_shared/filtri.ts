@@ -52,6 +52,15 @@ export function valuta(a: Annuncio, r: Ricerca, imp: Impostazioni): { totale: nu
   return { totale: Math.round(totale * 100) / 100, sconto_pct: Math.round(sconto * 10) / 10 };
 }
 
+/** true per gli oggetti eBay "Per parti di ricambio o non funzionante" (conditionId 7000).
+ *  Il filtro conditions:{USED} della Browse API li include, quindi vanno tolti a mano.
+ *  Il testo serve solo di riserva, se manca l'identificativo. */
+// deno-lint-ignore no-explicit-any
+export function perRicambi(it: any): boolean {
+  if (String(it?.conditionId ?? "") === "7000") return true;
+  return /ricambi|non funzionante|for parts|not working|defekt|pour pi[eè]ces|para piezas|no funciona/i.test(String(it?.condition ?? ""));
+}
+
 /** Converte un risultato della Browse API di eBay nel nostro formato. */
 // deno-lint-ignore no-explicit-any
 export function daEbay(it: any): Annuncio {

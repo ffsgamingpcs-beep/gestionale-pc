@@ -40,3 +40,10 @@ console.log("tutti i test passati");
   if (medianaPulita([]).mediana !== null) throw new Error("vuota");
   console.log("mediana ok");
 }
+{
+  const { perRicambi } = await import("./filtri.ts");
+  if (!perRicambi({ conditionId: "7000", condition: "Als Ersatzteil / defekt" })) throw new Error("7000");
+  if (!perRicambi({ condition: "Per parti di ricambio o non funzionante" })) throw new Error("testo");
+  if (perRicambi({ conditionId: "3000", condition: "Usato" })) throw new Error("usato");
+  console.log("ricambi ok");
+}

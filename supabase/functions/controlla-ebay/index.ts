@@ -5,7 +5,7 @@
 // Segreti richiesti (supabase secrets set ...): EBAY_CLIENT_ID, EBAY_CLIENT_SECRET.
 // SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY sono forniti da Supabase.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { daEbay, type Impostazioni, type Ricerca, valuta } from "../_shared/filtri.ts";
+import { daEbay, type Impostazioni, perRicambi, type Ricerca, valuta } from "../_shared/filtri.ts";
 import { corrisponde } from "../ricevi-email/estrai.ts";
 
 const EBAY_TOKEN_URL = "https://api.ebay.com/identity/v1/oauth2/token";
@@ -41,7 +41,8 @@ async function cercaEbay(token: string, r: Ricerca, aste: boolean) {
   }).toString();
   const res = await fetch(url, { headers: intestazioni(token) });
   if (!res.ok) throw new Error(`ricerca '${r.nome}'${aste ? " (aste)" : ""}: ${res.status}`);
-  return ((await res.json()).itemSummaries ?? []).map(daEbay);
+  // niente pezzi "per ricambi o non funzionanti"
+  return ((await res.json()).itemSummaries ?? []).filter((it: unknown) => !perRicambi(it)).map(daEbay);
 }
 
 /** Rilegge da eBay le aste già salvate e ancora aperte: offerta attuale, numero di offerte, scadenza.
@@ -67,8 +68,9 @@ async function aggiornaAste(db: any, token: string, ricerche: Ricerca[], imp: Im
       continue;
     }
     if (!res.ok) { errori.push(`aggiorna asta: ${res.status}`); continue; }
-    const a = daEbay(await res.json());
-    if (!valuta(a, r, imp) && salvata.stato === "nuovo") {
+    const it = await res.json();
+    const a = daEbay(it);
+    if ((perRicambi(it) || !valuta(a, r, imp)) && salvata.stato === "nuovo") {
       // l'offerta ha superato il tuo prezzo massimo
       await db.from("annunci").delete().eq("fonte", "ebay").eq("id_esterno", salvata.id_esterno);
       continue;

@@ -5,7 +5,7 @@
 //
 // Lanciata ogni lunedì da pg_cron (header x-cron-secret) oppure dal gestionale da un utente autenticato.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { daEbay, escluso, type Impostazioni, medianaPulita, type Ricerca } from "../_shared/filtri.ts";
+import { daEbay, escluso, type Impostazioni, medianaPulita, perRicambi, type Ricerca } from "../_shared/filtri.ts";
 import { corrisponde } from "../ricevi-email/estrai.ts";
 
 const MINIMO_ANNUNCI = 5;
@@ -56,6 +56,8 @@ async function prezziInVendita(token: string, r: Ricerca, imp: Impostazioni): Pr
   });
   if (!res.ok) throw new Error(`ricerca '${r.nome}': ${res.status}`);
   return ((await res.json()).itemSummaries ?? [])
+    // i pezzi rotti abbasserebbero le proposte
+    .filter((it: unknown) => !perRicambi(it))
     .map(daEbay)
     .filter((a: { titolo: string }) => corrisponde(a.titolo, r.query) && !escluso(a.titolo, conPc, imp))
     .map((a: { prezzo: number; spedizione: number | null }) => a.prezzo + (a.spedizione ?? 0));
