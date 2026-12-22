@@ -172,8 +172,14 @@ async function avvia() {
   const { data: { session } } = await db.auth.getSession();
   $("#login").hidden = !!session;
   $("#app").hidden = !session;
-  if (session) await caricaTutto();
+  if (session) { await caricaTutto(); apriTabDaIndirizzo(); }
 }
+// "#offerte" nell'indirizzo (es. dal clic su una notifica) apre quella pagina
+function apriTabDaIndirizzo() {
+  const b = document.querySelector(`nav button[data-tab="${location.hash.slice(1)}"]`);
+  if (b) b.click();
+}
+window.addEventListener("hashchange", apriTabDaIndirizzo);
 $("#formLogin").onsubmit = async (e) => {
   e.preventDefault();
   $("#errLogin").textContent = "";
@@ -1473,6 +1479,16 @@ async function mostraRicerche() {
       <label>Prezzo max automatico: riferimento meno <input type="number" id="impSconto" value="${pct}" min="0" max="90" style="width:70px"> %</label>
       <label style="margin-left:auto"><input type="checkbox" id="impNotifiche" ${impostazioni.notifiche_app_attive ? "checked" : ""}> Notifiche Vinted / Facebook dal telefono</label>
     </div>
+    <div class="card" style="margin-bottom:12px">
+      <b>📱 Notifiche push sul telefono</b>
+      <p class="meta" style="margin:4px 0">Ogni 5 minuti, se ci sono nuove offerte "Compralo subito" o bundle con risparmio sicuro, arriva una notifica anche a gestionale chiuso. Attivala su ogni dispositivo che vuoi (sul telefono apri il gestionale con Chrome). Di notte usa il "non disturbare" del telefono.</p>
+      <div class="filtri">
+        <label><input type="checkbox" id="pushAttive" ${impostazioni.push_attive !== false ? "checked" : ""}> Notifiche push attive</label>
+        <button class="b p" id="pushIscrivi">🔔 Attiva notifiche su questo dispositivo</button>
+        <button class="b" id="pushProva">Invia notifica di prova</button>
+        <span class="meta" id="pushEsito"></span>
+      </div>
+    </div>
     <p class="meta">Avvisa solo per offerte sotto il prezzo massimo, spedizione inclusa. In <b>Auto</b> riferimento e massimo sono legati: se cambi uno, l'altro si aggiorna (massimo = riferimento meno ${pct}%). In <b>Manuale</b> i due prezzi sono indipendenti.</p>
     <table>
       <tr><th>Componente</th><th>Parole cercate</th><th>Riferimento €</th><th>Modalità</th><th>Prezzo max €</th></tr>
@@ -1512,11 +1528,54 @@ async function mostraRicerche() {
     if (error) alert("Errore: " + error.message);
     ricarica();
   };
+  $("#pushAttive").onchange = async (e) => {
+    const { error } = await db.from("impostazioni").update({ push_attive: e.target.checked }).eq("id", 1);
+    if (error) { e.target.checked = !e.target.checked; return alert("Errore: " + error.message); }
+    impostazioni.push_attive = e.target.checked;
+  };
+  $("#pushIscrivi").onclick = async (e) => {
+    e.target.disabled = true;
+    $("#pushEsito").textContent = "Attivazione in corso…";
+    try { $("#pushEsito").textContent = await iscriviPush(); }
+    catch (err) { $("#pushEsito").textContent = "Non riuscito: " + err.message; }
+    e.target.disabled = false;
+  };
+  $("#pushProva").onclick = async (e) => {
+    e.target.disabled = true;
+    const { data, error } = await db.functions.invoke("invia-notifiche", { method: "POST", body: { prova: true } });
+    $("#pushEsito").textContent = error ? "Errore: " + error.message
+      : data?.dispositivi ? `Prova inviata a ${data.inviate ?? 0} di ${data.dispositivi} dispositivi.` : "Nessun dispositivo iscritto: premi prima \"Attiva notifiche su questo dispositivo\".";
+    e.target.disabled = false;
+  };
   $("#impNotifiche").onchange = async (e) => {
     const { error } = await db.from("impostazioni").update({ notifiche_app_attive: e.target.checked }).eq("id", 1);
     if (error) alert("Errore: " + error.message);
     ricarica();
   };
+}
+
+// ------------------------------------------------------------ notifiche push (Web Push)
+const VAPID_PUBBLICA = "BAs1fwOL6yTw0IxAfVPFHXNgQlZ0pHVlt8gs1UyDd2yCNN6Q4ctEEu8Cph-_wymdqB0mCQnm-AK5-bBD-b9aWq0";
+function base64UrlInByte(b64) {
+  const s = (b64 + "=".repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+}
+async function iscriviPush() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) throw new Error("questo browser non supporta le notifiche push (sul telefono usa Chrome)");
+  if (location.protocol !== "https:") throw new Error("apri il gestionale dall'indirizzo online, non dal file scaricato");
+  if (Notification.permission === "denied") throw new Error("le notifiche sono bloccate: riattivale dal lucchetto accanto all'indirizzo");
+  if ((await Notification.requestPermission()) !== "granted") throw new Error("permesso non concesso");
+  const reg = await navigator.serviceWorker.register("sw.js");
+  await navigator.serviceWorker.ready;
+  const sub = (await reg.pushManager.getSubscription())
+    ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64UrlInByte(VAPID_PUBBLICA) });
+  const { keys } = sub.toJSON();
+  const { data: { user } } = await db.auth.getUser();
+  const { error } = await db.from("push_iscrizioni").upsert({
+    user_id: user.id, endpoint: sub.endpoint, p256dh: keys.p256dh, auth: keys.auth, dispositivo: navigator.userAgent.slice(0, 120),
+  }, { onConflict: "endpoint" });
+  if (error) throw new Error(error.message);
+  return "✅ Notifiche attive su questo dispositivo. Prova con \"Invia notifica di prova\".";
 }
 
 // ------------------------------------------------------------ notifiche

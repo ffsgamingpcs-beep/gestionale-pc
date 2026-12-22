@@ -1,7 +1,7 @@
 // Service worker: rende il gestionale installabile e lo apre anche con rete assente o lenta.
 // Strategia: prima la rete (così vedi sempre l'ultima versione), la copia salvata solo se la rete non risponde.
 // I dati (Supabase) non passano di qui: arrivano sempre dal cloud.
-const CACHE = "gestionale-v1";
+const CACHE = "gestionale-v2";
 const FILE = ["./", "./index.html", "./manifest.webmanifest", "./icona-192.png", "./icona-512.png"];
 
 self.addEventListener("install", (e) => {
@@ -19,4 +19,24 @@ self.addEventListener("fetch", (e) => {
       .then((r) => { if (r.ok) { const copia = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copia)); } return r; })
       .catch(() => caches.match(e.request).then((r) => r ?? caches.match("./index.html")))
   );
+});
+
+// Notifiche push dal server (funzione invia-notifiche): {title, body, url, tag}
+self.addEventListener("push", (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : "" }; }
+  const url = new URL(d.url || "./", self.registration.scope).href;
+  e.waitUntil(self.registration.showNotification(d.title || "Gestionale PC", {
+    body: d.body || "", tag: d.tag || "gestionale", data: { url }, icon: "icona-192.png", badge: "icona-192.png",
+  }));
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = e.notification.data?.url || self.registration.scope;
+  e.waitUntil((async () => {
+    const finestre = await clients.matchAll({ type: "window", includeUncontrolled: true });
+    const aperta = finestre.find((c) => c.url.startsWith(self.registration.scope));
+    if (aperta) { await aperta.focus(); return aperta.navigate(url).catch(() => {}); }
+    return clients.openWindow(url);
+  })());
 });
