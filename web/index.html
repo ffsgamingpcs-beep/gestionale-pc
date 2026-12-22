@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gestionale PC</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#2563eb">
+<link rel="icon" href="icona-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
   :root { --bg:#f6f7f9; --card:#fff; --txt:#1c2024; --mut:#6b7280; --bd:#e3e6ea; --acc:#2563eb; --ok:#15803d; --ko:#b91c1c; --warn:#b45309; }
   @media (prefers-color-scheme: dark) { :root { --bg:#14161a; --card:#1d2026; --txt:#e8eaed; --mut:#9aa1ab; --bd:#2d3139; --acc:#60a5fa; --ok:#4ade80; --ko:#f87171; --warn:#fbbf24; } }
@@ -25,8 +29,8 @@
   .prezzo { font-size:20px; font-weight:700; white-space:nowrap; text-align:right; }
   .sconto { color:var(--ok); font-size:13px; font-weight:600; }
   .chip { display:inline-block; font-size:12px; padding:2px 8px; border-radius:99px; border:1px solid var(--bd); color:var(--mut); margin-right:4px; }
-  button.b { font:inherit; font-size:13px; padding:6px 10px; border-radius:8px; border:1px solid var(--bd); background:var(--card); color:var(--txt); cursor:pointer; }
-  button.b:hover { border-color:var(--acc); }
+  button.b, a.b { font:inherit; font-size:13px; padding:6px 10px; border-radius:8px; border:1px solid var(--bd); background:var(--card); color:var(--txt); cursor:pointer; }
+  button.b:hover, a.b:hover { border-color:var(--acc); }
   button.p { background:var(--acc); color:#fff; border-color:var(--acc); }
   .azioni { display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; }
   .filtri { display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; align-items:center; }
@@ -46,6 +50,37 @@
   .stato-comprato { border-left:4px solid var(--ok); }
   .stato-interessante { border-left:4px solid var(--warn); }
   .stato-scartato { opacity:.55; }
+  h2.sez { font-size:15px; margin:22px 0 4px; }
+  .build h3 { margin:0; font-size:16px; }
+  .build table { border:0; margin-top:8px; }
+  .build td { padding:5px 8px; font-size:13px; }
+  .numeri { display:flex; gap:18px; flex-wrap:wrap; text-align:right; }
+  .numeri b { display:block; font-size:17px; }
+  .numeri span { color:var(--mut); font-size:12px; }
+  .pos { color:var(--ok); } .neg { color:var(--ko); } .att { color:var(--warn); }
+  .o-magazzino { color:var(--ok); border-color:var(--ok); }
+  .o-offerta { color:var(--acc); border-color:var(--acc); }
+  details.card summary { cursor:pointer; font-weight:600; }
+  .catalogo input[type=number] { width:70px; }
+  .catalogo select { max-width:150px; }
+  .catalogo { overflow-x:auto; }
+  tr.pausa td:not(:first-child) { opacity:.35; }
+  /* Telefono */
+  @media (max-width:700px) {
+    header { padding:8px 10px; gap:6px; }
+    header h1 { font-size:15px; }
+    nav { order:3; width:100%; overflow-x:auto; }
+    nav button { padding:8px 10px; white-space:nowrap; }
+    main { padding:10px; }
+    table { display:block; overflow-x:auto; }
+    .numeri { width:100%; justify-content:space-between; text-align:left; gap:8px; }
+    .numeri b { font-size:15px; }
+    .build td:first-child { white-space:nowrap; }
+    .build select { max-width:60vw !important; }
+    .kpi { grid-template-columns:1fr 1fr; }
+    .kpi b { font-size:18px; }
+    .prezzo { text-align:left; }
+  }
 </style>
 </head>
 <body>
@@ -65,6 +100,9 @@
     <nav>
       <button data-tab="offerte" class="on">Offerte</button>
       <button data-tab="magazzino">Magazzino</button>
+      <button data-tab="builder">Builder</button>
+      <button data-tab="cerca">Cerca su Subito</button>
+      <button data-tab="mercato">Ricerca di mercato</button>
       <button data-tab="ricerche">Ricerche</button>
     </nav>
     <span class="spazio"></span>
@@ -74,6 +112,9 @@
   <main>
     <section id="tab-offerte"></section>
     <section id="tab-magazzino" hidden></section>
+    <section id="tab-builder" hidden></section>
+    <section id="tab-cerca" hidden></section>
+    <section id="tab-mercato" hidden></section>
     <section id="tab-ricerche" hidden></section>
   </main>
 </div>
@@ -94,7 +135,20 @@ const FONTI = { ebay: "eBay", subito: "Subito", vinted: "Vinted", facebook: "Fac
 const CATEGORIE = { gpu: "Scheda video", cpu: "Processore", scheda_madre: "Scheda madre", ram: "RAM", ssd: "SSD", alimentatore: "Alimentatore", case: "Case", dissipatore: "Dissipatore", altro: "Altro" };
 
 let ricerche = [];
+let modelli = [];
+let impostazioni = { budget_mensile: 1000, ricarico_pc_percento: 10, margine_minimo: 150 };
 let filtroStato = "attivi";
+let filtroRicerca = "";
+let vistaOfferte = "convenienti";
+let pannelloEbayAperto = false;
+const eAsta = (a) => a.tipo === "asta";
+function quantoManca(t) {
+  const ms = new Date(t) - Date.now();
+  if (ms <= 0) return "finita";
+  const min = Math.round(ms / 6e4), h = Math.floor(min / 60), g = Math.floor(h / 24);
+  return g ? `${g} g ${h % 24} h` : h ? `${h} h ${min % 60} min` : `${min} min`;
+}
+const AVVISO = "avviso ricerca"; // righe create dalle email di Subito: dicono solo quanti annunci nuovi ci sono
 
 // ------------------------------------------------------------ login
 async function avvia() {
@@ -119,19 +173,45 @@ document.querySelectorAll("nav button").forEach((b) => b.onclick = () => {
 });
 
 async function caricaTutto() {
-  const { data } = await db.from("ricerche").select("*").order("categoria").order("nome");
-  ricerche = data ?? [];
-  await Promise.all([mostraOfferte(), mostraMagazzino(), mostraRicerche()]);
+  const [r, m, i] = await Promise.all([
+    db.from("ricerche").select("*").order("categoria").order("nome"),
+    db.from("modelli").select("*").order("categoria").order("valore_usato", { ascending: false }),
+    db.from("impostazioni").select("*").eq("id", 1).maybeSingle(),
+  ]);
+  ricerche = r.data ?? [];
+  modelli = m.data ?? [];
+  if (i.data) impostazioni = i.data;
+  mostraCerca();
+  await Promise.all([mostraOfferte(), mostraMagazzino(), mostraRicerche(), mostraMercato()]);
   ascoltaNuoveOfferte();
 }
 
 // ------------------------------------------------------------ offerte
 async function mostraOfferte() {
-  let q = db.from("annunci").select("*").order("trovato_il", { ascending: false }).limit(200);
+  // Solo prodotti veri: le segnalazioni delle email di Subito vanno nel conteggio giornaliero qui sotto
+  let q = db.from("annunci").select("*").or(`tipo.is.null,tipo.neq.${AVVISO}`).order("trovato_il", { ascending: false }).limit(200);
+  if (filtroRicerca) q = q.eq("ricerca_id", filtroRicerca);
   if (filtroStato === "attivi") q = q.in("stato", ["nuovo", "interessante"]);
   else if (filtroStato !== "tutti") q = q.eq("stato", filtroStato);
-  const { data: annunci, error } = await q;
+  const dal = new Date(Date.now() - 6 * 864e5); dal.setHours(0, 0, 0, 0);
+  const [{ data: annunci, error }, { data: avvisi }] = await Promise.all([
+    q,
+    db.from("annunci").select("titolo, ricerca_id, trovato_il").eq("tipo", AVVISO).gte("trovato_il", dal.toISOString()),
+  ]);
   const nomeRicerca = Object.fromEntries(ricerche.map((r) => [r.id, r.nome]));
+  const rif = Object.fromEntries(ricerche.map((r) => [r.id, Number(r.prezzo_rif)]));
+  // Convenienza = quanto sotto il riferimento, spedizione inclusa
+  const sconto = (a) => a.sconto_pct != null ? Number(a.sconto_pct) : a.totale != null && rif[a.ricerca_id] ? (1 - a.totale / rif[a.ricerca_id]) * 100 : null;
+  // Gli annunci eBay dei componenti spenti restano salvati ma non si vedono
+  const ebaySpento = new Set(ricerche.filter((r) => r.ebay_attivo === false).map((r) => r.id));
+  const tutti = (annunci ?? []).filter((a) => !(a.fonte === "ebay" && ebaySpento.has(a.ricerca_id)));
+  const VISTE = {
+    convenienti: ["💰 Più convenienti", tutti.filter((a) => !eAsta(a) && a.totale != null).sort((a, b) => (sconto(b) ?? -999) - (sconto(a) ?? -999))],
+    aste: ["🔨 Aste", tutti.filter((a) => eAsta(a) && !(a.scade_il && new Date(a.scade_il) < Date.now()))
+      .sort((a, b) => (a.scade_il ? new Date(a.scade_il) : Infinity) - (b.scade_il ? new Date(b.scade_il) : Infinity))],
+    tutte: ["Tutte, dalle più recenti", tutti],
+  };
+  const [, lista] = VISTE[vistaOfferte];
   const el = $("#tab-offerte");
   el.innerHTML = `
     <div class="filtri">
@@ -139,11 +219,29 @@ async function mostraOfferte() {
         ${[["attivi", "Da valutare"], ["interessante", "Interessanti"], ["comprato", "Comprati"], ["scartato", "Scartati"], ["tutti", "Tutti"]]
           .map(([v, t]) => `<option value="${v}" ${v === filtroStato ? "selected" : ""}>${t}</option>`).join("")}
       </select>
-      <span class="meta">${annunci?.length ?? 0} offerte · controllo automatico ogni 10 minuti</span>
+      <select id="filtroRicerca"><option value="">Tutti i componenti</option>
+        ${ricerche.map((r) => `<option value="${r.id}" ${String(r.id) === filtroRicerca ? "selected" : ""}>${esc(r.nome)}</option>`).join("")}</select>
     </div>
+    <details class="card" id="pannelloEbay">
+      <summary><b>⚙️ Componenti su eBay</b> <span class="meta">(${ricerche.length - ebaySpento.size} di ${ricerche.length} attivi)</span></summary>
+      <p class="meta">Togli la spunta ai componenti per cui non vuoi più offerte e aste da eBay: il controllo automatico li salta e qui non vedi più i loro annunci eBay (restano salvati, se li riattivi tornano). Non cambia Subito né la ricerca di mercato.</p>
+      <div class="azioni"><button class="b" data-ebay-tutti="1">Seleziona tutti</button><button class="b" data-ebay-tutti="0">Deseleziona tutti</button></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 12px;margin-top:8px">
+        ${Object.entries(CATEGORIE).map(([cat, nomeCat]) => ricerche.filter((r) => r.categoria === cat).map((r) =>
+          `<label><input type="checkbox" data-ebay="${r.id}" ${r.ebay_attivo !== false ? "checked" : ""}> ${esc(r.nome)} <span class="meta">${esc(nomeCat)}</span></label>`).join("")).join("")}
+      </div>
+    </details>
+    <div class="filtri">
+      ${Object.entries(VISTE).map(([k, [t, l]]) => `<button class="b ${k === vistaOfferte ? "p" : ""}" data-vista="${k}">${t} (${l.length})</button>`).join("")}
+    </div>
+    <p class="meta">${{
+      convenienti: "Offerte a prezzo fisso, dalla più conveniente: conta quanto costano sotto il prezzo di riferimento, spedizione inclusa. Le aste sono a parte, perché il prezzo può ancora salire.",
+      aste: "Aste in corso, da quella che finisce prima. Il prezzo è l'offerta attuale e può ancora salire.",
+      tutte: "Tutti i prodotti trovati, dal più recente.",
+    }[vistaOfferte]}</p>
     ${error ? `<div class="card err">${esc(error.message)}</div>` : ""}
-    ${!annunci?.length ? `<div class="card vuoto">Nessuna offerta per ora. Le nuove compariranno qui da sole.</div>` : ""}
-    ${(annunci ?? []).map((a) => `
+    ${!lista.length ? `<div class="card vuoto">${vistaOfferte === "aste" ? "Nessuna asta in corso tra le offerte trovate." : `Nessun prodotto per ora. Usa la pagina "Cerca su Subito" e "Chiedi a Claude": i prodotti trovati compaiono qui.`}</div>` : ""}
+    ${lista.map((a) => `
       <div class="card stato-${a.stato}">
         <div class="riga">
           <div class="info">
@@ -151,14 +249,17 @@ async function mostraOfferte() {
             <div class="meta">
               <span class="chip">${esc(FONTI[a.fonte] ?? a.fonte)}</span>
               <span class="chip">${esc(nomeRicerca[a.ricerca_id] ?? "")}</span>
-              ${esc(a.tipo)} · ${esc(a.condizione)} · ${esc(a.luogo)} · trovato ${quando(a.trovato_il)}
+              ${[a.tipo, a.condizione, a.luogo].filter(Boolean).map(esc).join(" · ")} · trovato ${quando(a.trovato_il)}
             </div>
           </div>
           <div>
+            ${eAsta(a) ? `<div class="meta" style="text-align:right">offerta attuale${a.num_offerte != null ? ` · ${a.num_offerte} offerte` : ""}</div>` : ""}
             <div class="prezzo">${a.totale == null ? "prezzo ?" : euro(a.totale)}</div>
             ${a.prezzo == null ? `<div class="meta" style="text-align:right">da vedere sull'app</div>` : `
             <div class="meta" style="text-align:right">${euro(a.prezzo)} + ${a.spedizione == null ? "sped. ?" : euro(a.spedizione) + " sped."}</div>
-            <div class="sconto" style="text-align:right">−${Math.round(a.sconto_pct)}% sul riferimento</div>`}
+            ${sconto(a) == null ? "" : sconto(a) >= 0 ? `<div class="sconto" style="text-align:right">−${Math.round(sconto(a))}% sul riferimento · risparmi ${euro(rif[a.ricerca_id] - a.totale)}</div>`
+              : `<div class="meta neg" style="text-align:right">+${Math.round(-sconto(a))}% sopra il riferimento</div>`}`}
+            ${eAsta(a) && a.scade_il ? `<div class="meta ${new Date(a.scade_il) - Date.now() < 36e5 ? "neg" : "att"}" style="text-align:right">⏱️ finisce tra ${quantoManca(a.scade_il)} (${quando(a.scade_il)})</div>` : ""}
           </div>
         </div>
         <div class="azioni" data-fonte="${esc(a.fonte)}" data-id="${esc(a.id_esterno)}">
@@ -169,10 +270,47 @@ async function mostraOfferte() {
         </div>
       </div>`).join("")}`;
   $("#filtroStato").onchange = (e) => { filtroStato = e.target.value; mostraOfferte(); };
+  $("#filtroRicerca").onchange = (e) => { filtroRicerca = e.target.value; mostraOfferte(); };
+  el.querySelectorAll("[data-vista]").forEach((b) => b.onclick = () => { vistaOfferte = b.dataset.vista; mostraOfferte(); });
+  if (pannelloEbayAperto) $("#pannelloEbay").open = true;
+  $("#pannelloEbay").ontoggle = (e) => (pannelloEbayAperto = e.target.open);
+  const salvaEbay = async (ids, valore) => {
+    const { error } = await db.from("ricerche").update({ ebay_attivo: valore }).in("id", ids);
+    if (error) return alert("Errore: " + error.message);
+    ricerche.filter((r) => ids.includes(r.id)).forEach((r) => (r.ebay_attivo = valore));
+    mostraOfferte();
+  };
+  el.querySelectorAll("[data-ebay]").forEach((c) => c.onchange = () => salvaEbay([Number(c.dataset.ebay)], c.checked));
+  el.querySelectorAll("[data-ebay-tutti]").forEach((b) => b.onclick = () => salvaEbay(ricerche.map((r) => r.id), b.dataset.ebayTutti === "1"));
+  el.insertAdjacentHTML("beforeend", tabellaAvvisi(avvisi ?? []));
   el.querySelectorAll(".azioni button").forEach((b) => b.onclick = () => {
     const box = b.parentElement;
-    cambiaStato(box.dataset.fonte, box.dataset.id, b.dataset.az, annunci.find((x) => x.fonte === box.dataset.fonte && x.id_esterno === box.dataset.id));
+    cambiaStato(box.dataset.fonte, box.dataset.id, b.dataset.az, tutti.find((x) => x.fonte === box.dataset.fonte && x.id_esterno === box.dataset.id));
   });
+}
+
+// Conteggio giornaliero dei nuovi annunci segnalati dalle email di Subito, per ricerca salvata su Subito
+function tabellaAvvisi(avvisi) {
+  const giorni = [...Array(7)].map((_, i) => { const d = new Date(Date.now() - (6 - i) * 864e5); return d.toLocaleDateString("sv-SE"); });
+  const righe = {};
+  for (const a of avvisi) {
+    const m = /^(\d+)\s+nuov[oi] annunc[io].*?"(.+)"/i.exec(a.titolo ?? "");
+    if (!m) continue;
+    const nome = m[2].toLowerCase();
+    const giorno = new Date(a.trovato_il).toLocaleDateString("sv-SE");
+    righe[nome] ??= {};
+    righe[nome][giorno] = (righe[nome][giorno] ?? 0) + Number(m[1]);
+  }
+  const nomi = Object.keys(righe).sort();
+  const etichetta = (g) => new Date(g + "T12:00").toLocaleDateString("it-IT", { weekday: "short", day: "numeric" });
+  return `<h2 class="sez">📊 Avvisi di Subito: nuovi annunci al giorno</h2>
+    <p class="meta">Quanti annunci nuovi ti ha segnalato Subito via email per ogni tua ricerca salvata, negli ultimi 7 giorni. Non sono tutti gli annunci online, solo quelli nuovi delle email. Le email sembrano fermarsi a 10, quindi 10 può voler dire anche di più.</p>
+    ${!nomi.length ? `<div class="card vuoto">Nessun avviso di Subito negli ultimi 7 giorni.</div>` : `
+    <table>
+      <tr><th>Ricerca su Subito</th>${giorni.map((g) => `<th style="text-align:right">${etichetta(g)}</th>`).join("")}<th style="text-align:right">Totale</th></tr>
+      ${nomi.map((n) => `<tr><td>${esc(n)}</td>${giorni.map((g) => `<td style="text-align:right">${righe[n][g] ?? "·"}</td>`).join("")}
+        <td style="text-align:right"><b>${Object.values(righe[n]).reduce((t, x) => t + x, 0)}</b></td></tr>`).join("")}
+    </table>`}`;
 }
 
 async function cambiaStato(fonte, id, stato, annuncio) {
@@ -183,9 +321,11 @@ async function cambiaStato(fonte, id, stato, annuncio) {
     const { error } = await db.from("componenti").insert({
       categoria: ricerca?.categoria ?? "altro",
       modello: ricerca?.nome ?? annuncio.titolo,
+      modello_id: ricerca?.modello_id ?? null,
       prezzo_pagato: Number(String(prezzo).replace(",", ".")),
       fonte, annuncio_fonte: fonte, annuncio_id: id, condizione: annuncio.condizione,
       note: annuncio.titolo,
+      consegna: "spedito",
     });
     if (error) return alert("Errore: " + error.message);
   }
@@ -194,69 +334,977 @@ async function cambiaStato(fonte, id, stato, annuncio) {
 }
 
 // ------------------------------------------------------------ magazzino
+const nomeModello = (id) => modelli.find((m) => m.id === id)?.nome;
+const opzioniModelli = (sel, categoria) => `<option value="">— scegli dal catalogo —</option>` +
+  Object.entries(CATEGORIE).map(([k, v]) => {
+    const lista = modelli.filter((m) => m.categoria === k && (!categoria || categoria === k));
+    return lista.length ? `<optgroup label="${v}">${lista.map((m) => `<option value="${m.id}" ${m.id === sel ? "selected" : ""}>${esc(m.nome)}</option>`).join("")}</optgroup>` : "";
+  }).join("");
+
+let componenti = [];
 async function mostraMagazzino() {
   const { data: comp } = await db.from("componenti").select("*").order("acquistato_il", { ascending: false });
-  const lista = comp ?? [];
+  const lista = componenti = comp ?? [];
   const liberi = lista.filter((c) => !c.pc_id);
   const valore = liberi.reduce((s, c) => s + Number(c.prezzo_pagato), 0);
-  const meseCorrente = new Date().toISOString().slice(0, 7);
-  const spesaMese = lista.filter((c) => c.acquistato_il.startsWith(meseCorrente)).reduce((s, c) => s + Number(c.prezzo_pagato), 0);
+  const senzaModello = liberi.filter((c) => !c.modello_id).length;
+  const inArrivo = liberi.filter((c) => c.consegna === "spedito").length;
   $("#tab-magazzino").innerHTML = `
     <div class="kpi">
-      <div class="card"><b>${liberi.length}</b><span>componenti in magazzino</span></div>
+      <div class="card"><b>${liberi.length}</b><span>componenti in magazzino${inArrivo ? `, di cui ${inArrivo} in arrivo` : ""}</span></div>
       <div class="card"><b>${euro(valore)}</b><span>valore a prezzo d'acquisto</span></div>
-      <div class="card"><b>${euro(spesaMese)}</b><span>spesi questo mese (budget 1.000 €)</span></div>
+      <div class="card"><b>${euro(spesaDelMese())}</b><span>spesi questo mese (budget ${euro(impostazioni.budget_mensile)})</span></div>
     </div>
+    ${senzaModello ? `<div class="card att">${senzaModello} componenti non hanno il modello del catalogo: sceglilo nella colonna "Modello catalogo", altrimenti il builder non li può usare.</div>` : ""}
     <div class="card">
       <form id="formComp" class="filtri" style="margin:0">
+        <select id="cModello" style="max-width:260px">${opzioniModelli(null)}</select>
         <select id="cCat">${Object.entries(CATEGORIE).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
-        <input id="cMod" placeholder="Modello (es. RTX 4070 Asus Dual)" required style="flex:1;min-width:200px">
+        <input id="cMod" placeholder="Descrizione, facoltativa (es. RTX 4070 Asus Dual)" style="flex:1;min-width:200px">
         <input id="cPrezzo" type="number" step="0.01" placeholder="Prezzo €" required style="width:110px">
+        <select id="cConsegna"><option value="arrivato">✅ Arrivato</option><option value="spedito">🚚 Spedito</option></select>
         <button class="b p">Aggiungi</button>
       </form>
     </div>
     ${!lista.length ? `<div class="card vuoto">Il magazzino è vuoto. Aggiungi un componente qui sopra oppure premi "L'ho comprato" su un'offerta.</div>` : `
     <table>
-      <tr><th>Categoria</th><th>Modello</th><th>Pagato</th><th>Data</th><th>Fonte</th><th>Testato</th></tr>
+      <tr><th>Categoria</th><th>Descrizione</th><th>Modello catalogo</th><th>Pagato €</th><th>Data</th><th>Fonte</th><th>Consegna</th><th>Testato</th><th></th></tr>
       ${lista.map((c) => `<tr>
         <td>${esc(CATEGORIE[c.categoria] ?? c.categoria)}</td>
-        <td>${esc(c.modello)}${c.pc_id ? ` <span class="chip">in un PC</span>` : ""}</td>
-        <td>${euro(c.prezzo_pagato)}</td>
+        <td data-desc-cella="${c.id}"><span>${c.modello ? esc(c.modello) : `<span class="meta">senza descrizione</span>`}</span>
+          <button class="b" data-edita="${c.id}" style="padding:2px 8px;margin-left:4px">✏️ Edita</button>${c.pc_id ? ` <span class="chip">in un PC</span>` : ""}</td>
+        <td><select data-modello="${c.id}" style="max-width:180px">${opzioniModelli(c.modello_id)}</select></td>
+        <td><input type="number" step="0.01" data-prezzo="${c.id}" value="${c.prezzo_pagato}" style="width:80px"></td>
         <td>${new Date(c.acquistato_il).toLocaleDateString("it-IT")}</td>
         <td>${esc(FONTI[c.fonte] ?? c.fonte ?? "")}</td>
+        <td><select data-consegna="${c.id}" class="${c.consegna === "spedito" ? "att" : "pos"}">
+          <option value="spedito" ${c.consegna === "spedito" ? "selected" : ""}>🚚 Spedito</option>
+          <option value="arrivato" ${c.consegna !== "spedito" ? "selected" : ""}>✅ Arrivato</option></select></td>
         <td><input type="checkbox" data-id="${c.id}" ${c.testato ? "checked" : ""}></td>
+        <td><button class="b" data-elimina="${c.id}" title="Elimina">🗑️</button></td>
       </tr>`).join("")}
     </table>`}`;
+  $("#cModello").onchange = (e) => {
+    const m = modelli.find((x) => String(x.id) === e.target.value);
+    if (m) { $("#cCat").value = m.categoria; if (!$("#cMod").value) $("#cMod").value = m.nome; }
+  };
   $("#formComp").onsubmit = async (e) => {
     e.preventDefault();
-    const { error } = await db.from("componenti").insert({ categoria: $("#cCat").value, modello: $("#cMod").value, prezzo_pagato: Number($("#cPrezzo").value) });
+    const { error } = await db.from("componenti").insert({
+      categoria: $("#cCat").value, modello: $("#cMod").value, prezzo_pagato: Number($("#cPrezzo").value), consegna: $("#cConsegna").value,
+      modello_id: $("#cModello").value ? Number($("#cModello").value) : null,
+    });
     if (error) alert("Errore: " + error.message); else mostraMagazzino();
   };
   document.querySelectorAll("#tab-magazzino input[type=checkbox]").forEach((cb) =>
     cb.onchange = () => db.from("componenti").update({ testato: cb.checked }).eq("id", cb.dataset.id));
+  // Descrizione: si modifica solo dopo "Edita", e può restare vuota
+  document.querySelectorAll("#tab-magazzino [data-edita]").forEach((btn) => btn.onclick = () => {
+    const c = componenti.find((x) => String(x.id) === btn.dataset.edita);
+    const cella = btn.closest("td");
+    cella.innerHTML = `<input value="${esc(c.modello)}" style="width:100%;min-width:140px" placeholder="(vuota)">
+      <div class="azioni" style="margin-top:4px"><button class="b p">Salva</button><button class="b">Annulla</button></div>`;
+    const [salva, annulla] = cella.querySelectorAll("button");
+    const inp = cella.querySelector("input");
+    inp.focus();
+    const conferma = async () => {
+      const { error } = await db.from("componenti").update({ modello: inp.value.trim() }).eq("id", c.id);
+      if (error) alert("Errore: " + error.message); else mostraMagazzino();
+    };
+    salva.onclick = conferma;
+    annulla.onclick = () => mostraMagazzino();
+    inp.onkeydown = (e) => { if (e.key === "Enter") conferma(); if (e.key === "Escape") mostraMagazzino(); };
+  });
+  document.querySelectorAll("#tab-magazzino select[data-consegna]").forEach((s) => s.onchange = async () => {
+    const { error } = await db.from("componenti").update({ consegna: s.value }).eq("id", s.dataset.consegna);
+    if (error) alert("Errore: " + error.message); else mostraMagazzino();
+  });
+  document.querySelectorAll("#tab-magazzino select[data-modello]").forEach((s) => s.onchange = async () => {
+    // Cambiando modello cambia anche la categoria, se il modello è di un'altra categoria
+    const m = modelli.find((x) => String(x.id) === s.value);
+    const { error } = await db.from("componenti").update({ modello_id: m ? m.id : null, ...(m ? { categoria: m.categoria } : {}) }).eq("id", s.dataset.modello);
+    if (error) alert("Errore: " + error.message); else mostraMagazzino();
+  });
+  document.querySelectorAll("#tab-magazzino input[data-prezzo]").forEach((inp) => inp.onchange = async () => {
+    const prezzo = Number(String(inp.value).replace(",", "."));
+    if (!(prezzo >= 0)) return mostraMagazzino();
+    const { error } = await db.from("componenti").update({ prezzo_pagato: prezzo }).eq("id", inp.dataset.prezzo);
+    if (error) alert("Errore: " + error.message); else mostraMagazzino();
+  });
+  document.querySelectorAll("#tab-magazzino [data-elimina]").forEach((btn) => btn.onclick = async () => {
+    const c = componenti.find((x) => String(x.id) === btn.dataset.elimina);
+    if (!confirm(`Vuoi davvero eliminare "${c.modello}" dal magazzino? Non si può annullare.`)) return;
+    const { error } = await db.from("componenti").delete().eq("id", c.id);
+    if (error) alert("Errore: " + error.message); else mostraMagazzino();
+  });
+  await mostraBuilder();
+}
+
+function spesaDelMese() {
+  const mese = new Date().toISOString().slice(0, 7);
+  return componenti.filter((c) => String(c.acquistato_il).startsWith(mese)).reduce((s, c) => s + Number(c.prezzo_pagato), 0);
+}
+
+// ------------------------------------------------------------ builder: logica
+// === LOGICA BUILDER (inizio) ===
+// Funzioni pure, provate da test/builder.test.mjs
+const SLOT = ["gpu", "cpu", "scheda_madre", "ram", "ssd", "alimentatore", "case", "dissipatore"];
+const GRANDEZZA_FORMATO = { ITX: 1, "Mini-ITX": 1, mATX: 2, "Micro-ATX": 2, ATX: 3, "E-ATX": 4 };
+
+// Alimentatore minimo: (cpu + gpu + 75 W per il resto) con il 30% di margine, arrotondato a 50 W
+function wattNecessari(cpu, gpu) {
+  return Math.ceil((((cpu?.consumo_w ?? 125) + (gpu?.consumo_w ?? 250) + 75) * 1.3) / 50) * 50;
+}
+
+// Tutte le possibilità per ogni categoria: pezzi in magazzino, offerte trovate, oppure "da cercare" al prezzo obiettivo
+function opzioniPerCategoria({ modelli, magazzino, offerte, ricerche }) {
+  const perId = new Map(modelli.filter((m) => m.attivo !== false).map((m) => [m.id, m]));
+  const ricercaPerId = new Map(ricerche.map((r) => [r.id, r]));
+  const ricercaPerModello = new Map(ricerche.filter((r) => r.modello_id).map((r) => [r.modello_id, r]));
+  const opz = Object.fromEntries(SLOT.map((s) => [s, []]));
+  for (const c of magazzino) {
+    const m = perId.get(c.modello_id);
+    if (!c.pc_id && m && opz[m.categoria]) opz[m.categoria].push({ tipo: "magazzino", modello: m, costo: Number(c.prezzo_pagato), componente: c });
+  }
+  const miglioreOfferta = new Map();
+  for (const a of offerte) {
+    const m = perId.get(ricercaPerId.get(a.ricerca_id)?.modello_id);
+    if (!m || a.totale == null || !["nuovo", "interessante"].includes(a.stato ?? "nuovo")) continue;
+    const prima = miglioreOfferta.get(m.id);
+    if (!prima || Number(a.totale) < prima.costo) miglioreOfferta.set(m.id, { tipo: "offerta", modello: m, costo: Number(a.totale), annuncio: a });
+  }
+  for (const m of perId.values()) {
+    if (!opz[m.categoria]) continue;
+    const obiettivo = Number(ricercaPerModello.get(m.id)?.prezzo_max ?? Math.round(Number(m.valore_usato) * 0.85));
+    const off = miglioreOfferta.get(m.id);
+    if (off) opz[m.categoria].push(off);
+    if (!off || off.costo > obiettivo) opz[m.categoria].push({ tipo: "da_cercare", modello: m, costo: obiettivo });
+  }
+  return opz;
+}
+
+// Prende prima quello in magazzino, poi il più economico da comprare
+function scegli(lista, va) {
+  const ok = lista.filter((o) => va(o.modello));
+  const dalMagazzino = ok.filter((o) => o.tipo === "magazzino").sort((a, b) => a.costo - b.costo);
+  if (dalMagazzino.length) return dalMagazzino[0];
+  return ok.sort((a, b) => a.costo - b.costo)[0];
+}
+
+// Cosa non va in una build: incompatibilità (gravi) e pezzi mancanti
+function problemi(p) {
+  const out = [];
+  const watt = wattNecessari(p.cpu?.modello, p.gpu?.modello);
+  if (p.cpu && p.scheda_madre && p.cpu.modello.socket !== p.scheda_madre.modello.socket)
+    out.push(`Processore (${p.cpu.modello.socket}) e scheda madre (${p.scheda_madre.modello.socket}) hanno socket diversi`);
+  if (p.ram && p.scheda_madre && p.ram.modello.memoria !== p.scheda_madre.modello.memoria)
+    out.push(`La scheda madre vuole ${p.scheda_madre.modello.memoria}, la RAM è ${p.ram.modello.memoria}`);
+  if (p.alimentatore && (p.alimentatore.modello.potenza_w ?? 0) < watt)
+    out.push(`Alimentatore troppo debole: servono almeno ${watt} W`);
+  if (p.case && p.scheda_madre && (GRANDEZZA_FORMATO[p.case.modello.formato] ?? 3) < (GRANDEZZA_FORMATO[p.scheda_madre.modello.formato] ?? 3))
+    out.push(`La scheda madre ${p.scheda_madre.modello.formato} non entra nel case ${p.case.modello.formato}`);
+  if (p.dissipatore?.modello.socket && p.cpu && !p.dissipatore.modello.socket.split(/\s+/).includes(p.cpu.modello.socket))
+    out.push(`Il dissipatore non supporta il socket ${p.cpu.modello.socket}`);
+  return out;
+}
+
+// Numeri di una build (anche modificata a mano). I pezzi mancanti non contano.
+function valutaBuild(pezzi, impostazioni) {
+  const ricarico = Number(impostazioni.ricarico_pc_percento ?? 10) / 100;
+  const lista = SLOT.map((s) => pezzi[s]).filter(Boolean);
+  const valore = lista.reduce((t, o) => t + Number(o.modello.valore_usato), 0);
+  const prezzoVendita = Math.round((valore * (1 + ricarico)) / 10) * 10;
+  const costo = lista.reduce((t, o) => t + o.costo, 0);
+  return {
+    pezzi, prezzoVendita, costo,
+    watt: wattNecessari(pezzi.cpu?.modello, pezzi.gpu?.modello),
+    daSpendere: lista.filter((o) => o.tipo !== "magazzino").reduce((t, o) => t + o.costo, 0),
+    margine: prezzoVendita - costo,
+    dalMagazzino: lista.filter((o) => o.tipo === "magazzino").length,
+    acquisti: lista.filter((o) => o.tipo !== "magazzino").length,
+    mancanti: SLOT.filter((s) => !pezzi[s]),
+    problemi: problemi(pezzi),
+    nome: [pezzi.gpu?.modello.nome, pezzi.cpu?.modello.nome].filter(Boolean).join(" · ") || "Build",
+  };
+}
+
+// Da una build salvata ({gpu: id modello, ...}) alla migliore opzione disponibile per ogni modello
+function pezziDaModelli(scelte, opz) {
+  const pezzi = {};
+  for (const s of SLOT) if (scelte[s]) pezzi[s] = scegli(opz[s], (m) => m.id === scelte[s]);
+  return pezzi;
+}
+
+function calcolaBuild({ modelli, magazzino, offerte, ricerche, impostazioni, opz }) {
+  opz ??= opzioniPerCategoria({ modelli, magazzino, offerte, ricerche });
+  const build = [];
+  for (const gpu of opz.gpu) for (const cpu of opz.cpu) for (const mb of opz.scheda_madre) {
+    if (cpu.modello.socket !== mb.modello.socket) continue;
+    for (const ram of opz.ram) {
+      if (ram.modello.memoria !== mb.modello.memoria) continue;
+      const watt = wattNecessari(cpu.modello, gpu.modello);
+      const pezzi = {
+        gpu, cpu, scheda_madre: mb, ram,
+        ssd: scegli(opz.ssd, () => true),
+        alimentatore: scegli(opz.alimentatore, (m) => (m.potenza_w ?? 0) >= watt),
+        case: scegli(opz.case, (m) => (GRANDEZZA_FORMATO[m.formato] ?? 3) >= (GRANDEZZA_FORMATO[mb.modello.formato] ?? 3)),
+        dissipatore: scegli(opz.dissipatore, (m) => !m.socket || m.socket.split(/\s+/).includes(cpu.modello.socket)),
+      };
+      if (SLOT.some((s) => !pezzi[s])) continue;
+      build.push(valutaBuild(pezzi, impostazioni));
+    }
+  }
+  return build;
+}
+
+// Divide in: pronti (tutto in magazzino) e da completare (usano il magazzino)
+function consigli(build, { quanti = 5 } = {}) {
+  const unici = (lista) => {
+    const visti = new Set();
+    return lista.sort((a, b) => b.margine - a.margine || a.daSpendere - b.daSpendere)
+      .filter((b) => { const k = b.pezzi.gpu.modello.id + "-" + b.pezzi.cpu.modello.id; if (visti.has(k)) return false; visti.add(k); return true; })
+      .slice(0, quanti);
+  };
+  return {
+    pronti: unici(build.filter((b) => b.acquisti === 0)),
+    daCompletare: unici(build.filter((b) => b.acquisti > 0 && b.dalMagazzino > 0)),
+  };
+}
+// === LOGICA BUILDER (fine) ===
+
+// ------------------------------------------------------------ builder: pagina
+// Stato della pagina: le build mostrate si possono modificare senza ricaricare i dati
+const B = { opz: null, offerte: [], pcs: [], salvate: [], sezioni: {} };
+
+async function mostraBuilder() {
+  const [{ data: offerte }, { data: pcs }, { data: salvate }] = await Promise.all([
+    db.from("annunci").select("*").in("stato", ["nuovo", "interessante"]).not("totale", "is", null),
+    db.from("pc").select("*").neq("stato", "venduto").order("creato_il", { ascending: false }),
+    db.from("build_salvate").select("*").order("creata_il", { ascending: false }),
+  ]);
+  B.offerte = offerte ?? []; B.pcs = pcs ?? []; B.salvate = salvate ?? [];
+  B.opz = opzioniPerCategoria({ modelli, magazzino: componenti, offerte: B.offerte, ricerche });
+  const { pronti, daCompletare } = consigli(calcolaBuild({ modelli, impostazioni, opz: B.opz }));
+  B.sezioni = {
+    // Build predefinite: prima quelle che usano più pezzi del magazzino, poi per margine
+    mie: B.salvate.map((s) => ({ ...valutaBuild(pezziDaModelli(s.pezzi ?? {}, B.opz), impostazioni), salvata: s }))
+      .sort((a, b) => b.dalMagazzino - a.dalMagazzino || b.margine - a.margine),
+    pronti, daCompletare,
+  };
+  disegnaBuilder();
+}
+
+function etichettaOpzione(o) {
+  if (o.tipo === "magazzino") return o.componente.consegna === "spedito"
+    ? `🚚 ${o.modello.nome} (spedito, in arrivo, ${euro(o.costo)})`
+    : `📦 ${o.modello.nome} (in magazzino, ${euro(o.costo)})`;
+  if (o.tipo === "offerta") return `🔔 ${o.modello.nome} (offerta ${FONTI[o.annuncio.fonte] ?? o.annuncio.fonte}, ${euro(o.costo)})`;
+  return `🔍 ${o.modello.nome} (da cercare, max ${euro(o.costo)})`;
+}
+
+function disegnaBuilder() {
+  const catalogoAperto = $("#tab-builder details.catalogo")?.open ?? false;
+  const residuo = Number(impostazioni.budget_mensile) - spesaDelMese();
+  const liberi = componenti.filter((c) => !c.pc_id);
+  const senzaModello = liberi.filter((c) => !c.modello_id).length;
+  const { mie } = B.sezioni;
+
+  const scheda = (b, sez, i) => {
+    const cls = b.margine >= impostazioni.margine_minimo ? "pos" : b.margine > 0 ? "att" : "neg";
+    const riga = (s) => {
+      const o = b.pezzi[s];
+      const scelte = B.opz[s].map((x, j) => `<option value="${j}" ${x === o ? "selected" : ""}>${esc(etichettaOpzione(x))}</option>`).join("");
+      const link = o?.tipo === "offerta" ? ` <a class="chip o-offerta" href="${esc(o.annuncio.url)}" target="_blank" rel="noopener">apri offerta</a>` : "";
+      return `<tr><td class="meta">${CATEGORIE[s]}</td>
+        <td><select data-slot="${s}" style="width:100%;max-width:440px"><option value="">— nessuno —</option>${scelte}</select>${link}</td>
+        <td style="text-align:right">${o ? euro(o.costo) : "–"}</td></tr>`;
+    };
+    return `<div class="card build" data-sez="${sez}" data-i="${i}">
+      <div class="riga">
+        <div class="info"><h3>${esc(b.salvata?.nome ?? b.nome)}${b.modificata ? ` <span class="chip att">modificata</span>` : ""}</h3>
+          <div class="meta">${b.dalMagazzino} pezzi dal magazzino · ${b.acquisti} da comprare · alimentatore minimo ${b.watt} W</div></div>
+        <div class="numeri">
+          <div><b>${euro(b.prezzoVendita)}</b><span>vendita stimata</span></div>
+          <div><b>${euro(b.costo)}</b><span>costo pezzi</span></div>
+          <div><b class="${cls}">${euro(b.margine)}</b><span>margine</span></div>
+          <div><b class="${b.daSpendere > residuo ? "neg" : ""}">${euro(b.daSpendere)}</b><span>da spendere</span></div>
+        </div>
+      </div>
+      <table>${SLOT.map(riga).join("")}</table>
+      ${b.problemi.map((p) => `<div class="meta neg">⚠️ ${esc(p)}</div>`).join("")}
+      ${b.mancanti.length ? `<div class="meta">Senza: ${b.mancanti.map((s) => CATEGORIE[s]).join(", ")}</div>` : ""}
+      ${b.daSpendere > residuo ? `<div class="meta neg">Supera il budget rimasto questo mese (${euro(residuo)}).</div>` : ""}
+      <div class="azioni">
+        ${b.salvata
+          ? `${b.modificata ? `<button class="b p" data-az="salva">💾 Salva modifiche</button>` : ""}<button class="b" data-az="rinomina">✏️ Rinomina</button><button class="b" data-az="elimina">🗑️ Elimina</button>`
+          : `<button class="b" data-az="salva-nuova">⭐ Aggiungi alle build predefinite</button>`}
+        ${b.dalMagazzino ? `<button class="b p" data-az="progetto">🛠️ Metti in progetto (prenota i pezzi del magazzino)</button>` : ""}
+        ${b.modificata ? `<button class="b" data-az="ripristina">↺ Annulla modifiche</button>` : ""}
+      </div>
+    </div>`;
+  };
+
+  const sezione = (chiave, titolo, spiegazione, vuoto) => `<h2 class="sez">${titolo}</h2><p class="meta">${spiegazione}</p>` +
+    (B.sezioni[chiave].length ? B.sezioni[chiave].map((b, i) => scheda(b, chiave, i)).join("") : `<div class="card vuoto">${vuoto}</div>`);
+
+  $("#tab-builder").innerHTML = `
+    <div class="kpi">
+      <div class="card"><b>${liberi.length}</b><span>pezzi in magazzino</span></div>
+      <div class="card"><b class="${residuo < 0 ? "neg" : ""}">${euro(residuo)}</b><span>budget rimasto questo mese</span></div>
+      <div class="card"><b>${B.offerte.length}</b><span>offerte da valutare</span></div>
+    </div>
+    ${senzaModello ? `<div class="card att">${senzaModello} pezzi del magazzino non hanno il modello del catalogo e non vengono usati. Sceglilo nella pagina Magazzino.</div>` : ""}
+    <p class="meta">In ogni build puoi cambiare i pezzi dal menu: prezzo, margine e compatibilità si ricalcolano subito.</p>
+    ${sezione("pronti", "✅ Pronti da assemblare", "Tutti i pezzi sono già in magazzino.", "Nessun PC completo con i soli pezzi in magazzino.")}
+    ${sezione("daCompletare", "🧩 Da completare", "Usano pezzi che hai già. Per gli altri: offerte trovate o modelli da cercare entro il prezzo indicato.", liberi.length ? "Nessun PC compatibile con i pezzi in magazzino." : "Il magazzino è vuoto: quando compri dei pezzi, qui vedrai come completarli.")}
+    ${sezione("mie", "💡 Se parti da zero: build predefinite", "Le tue build di riferimento, confrontate con il magazzino e le offerte di adesso. Cambia un pezzo dal menu e premi Salva modifiche.", "Nessuna build predefinita. Aggiungine una qui sotto o salva una delle proposte qui sopra.")}
+    <div class="azioni"><button class="b p" id="nuovaBuild">➕ Aggiungi build predefinita</button></div>
+    ${mostraPcInProgetto(B.pcs)}
+    ${mostraCatalogo(catalogoAperto)}`;
+
+  const buildDi = (el) => { const c = el.closest(".build"); return B.sezioni[c.dataset.sez][Number(c.dataset.i)]; };
+  document.querySelectorAll("#tab-builder select[data-slot]").forEach((sel) => sel.onchange = () => {
+    const b = buildDi(sel);
+    const pezzi = { ...b.pezzi, [sel.dataset.slot]: sel.value === "" ? undefined : B.opz[sel.dataset.slot][Number(sel.value)] };
+    Object.assign(b, valutaBuild(pezzi, impostazioni), { modificata: true });
+    disegnaBuilder();
+  });
+  document.querySelectorAll("#tab-builder .build [data-az]").forEach((btn) => btn.onclick = () => azioneBuild(btn.dataset.az, buildDi(btn)));
+  $("#nuovaBuild").onclick = async () => {
+    const nome = prompt("Nome della nuova build predefinita", "Nuova build");
+    if (!nome) return;
+    const { error } = await db.from("build_salvate").insert({ nome, pezzi: {} });
+    if (error) return alert("Errore: " + error.message);
+    mostraBuilder();
+  };
+  document.querySelectorAll("#tab-builder [data-annulla]").forEach((btn) => btn.onclick = () => annullaPc(Number(btn.dataset.annulla)));
+  document.querySelectorAll("#tab-builder select[data-pc]").forEach((s) => s.onchange = async () => {
+    await db.from("pc").update({ stato: s.value }).eq("id", s.dataset.pc);
+    mostraBuilder();
+  });
+  document.querySelectorAll("#tab-builder .catalogo [data-campo]").forEach((inp) => inp.onchange = async () => {
+    const id = Number(inp.closest("tr").dataset.id);
+    if (inp.value === ALTRO) {
+      const scritto = prompt("Scrivi il valore", modelli.find((m) => m.id === id)[inp.dataset.campo] ?? "")?.trim();
+      if (!scritto) return disegnaBuilder();
+      inp.add(new Option(scritto, scritto, true, true));
+    }
+    const valore = inp.type === "checkbox" ? inp.checked : inp.value === "" ? null : inp.type === "number" ? Number(inp.value) : inp.value.trim();
+    const { error } = await db.from("modelli").update({ [inp.dataset.campo]: valore }).eq("id", id);
+    if (error) return alert("Errore: " + error.message);
+    Object.assign(modelli.find((m) => m.id === id), { [inp.dataset.campo]: valore });
+    mostraBuilder();
+  });
+  document.querySelectorAll("#tab-builder input[data-imp]").forEach((inp) => inp.onchange = async () => {
+    const { error } = await db.from("impostazioni").update({ [inp.dataset.imp]: Number(inp.value) }).eq("id", 1);
+    if (error) return alert("Errore: " + error.message);
+    impostazioni[inp.dataset.imp] = Number(inp.value);
+    mostraBuilder();
+  });
+  ["#nmSocket", "#nmMemoria", "#nmFormato"].forEach((id) => $(id).onchange = (e) => {
+    if (e.target.value !== ALTRO) return;
+    const scritto = prompt("Scrivi il valore")?.trim();
+    if (scritto) e.target.add(new Option(scritto, scritto, true, true)); else e.target.value = "";
+  });
+  $("#formModello").onsubmit = async (e) => {
+    e.preventDefault();
+    const v = (id) => $(id).value.trim() || null;
+    const n = (id) => ($(id).value === "" ? null : Number($(id).value));
+    const { error } = await db.from("modelli").insert({
+      categoria: v("#nmCat"), nome: v("#nmNome"), valore_usato: n("#nmValore"),
+      socket: v("#nmSocket"), memoria: v("#nmMemoria"), formato: v("#nmFormato"),
+      consumo_w: n("#nmConsumo"), potenza_w: n("#nmPotenza"),
+    });
+    if (error) return alert("Errore: " + error.message);
+    const { data } = await db.from("modelli").select("*").order("categoria").order("valore_usato", { ascending: false });
+    modelli = data ?? modelli;
+    mostraMagazzino();
+  };
+}
+
+async function azioneBuild(az, b) {
+  const scelte = Object.fromEntries(SLOT.filter((s) => b.pezzi[s]).map((s) => [s, b.pezzi[s].modello.id]));
+  if (az === "salva-nuova") {
+    const nome = prompt("Nome della build predefinita", b.nome);
+    if (!nome) return;
+    const { error } = await db.from("build_salvate").insert({ nome, pezzi: scelte });
+    if (error) return alert("Errore: " + error.message);
+    return mostraBuilder();
+  }
+  if (az === "salva" || az === "rinomina") {
+    const nome = az === "rinomina" ? prompt("Nuovo nome", b.salvata.nome) : b.salvata.nome;
+    if (!nome) return;
+    const { error } = await db.from("build_salvate").update({ nome, pezzi: az === "salva" ? scelte : b.salvata.pezzi }).eq("id", b.salvata.id);
+    if (error) return alert("Errore: " + error.message);
+    return mostraBuilder();
+  }
+  if (az === "elimina") {
+    if (!confirm(`Vuoi davvero eliminare la build predefinita "${b.salvata.nome}"? Non si può annullare.`)) return;
+    await db.from("build_salvate").delete().eq("id", b.salvata.id);
+    return mostraBuilder();
+  }
+  if (az === "ripristina") return mostraBuilder();
+  if (az === "progetto") {
+    if (b.problemi.length && !confirm("Questa build ha pezzi incompatibili. Metterla in progetto lo stesso?")) return;
+    return creaPc(b);
+  }
+}
+
+function mostraPcInProgetto(pcs) {
+  if (!pcs.length) return "";
+  const STATI = { in_progetto: "In progetto", assemblato: "Assemblato", in_vendita: "In vendita", venduto: "Venduto" };
+  return `<h2 class="sez">🛠️ PC in lavorazione</h2>` + pcs.map((p) => {
+    const suoi = componenti.filter((c) => c.pc_id === p.id);
+    return `<div class="card"><div class="riga"><div class="info"><b>${esc(p.nome)}</b>
+      <div class="meta">${suoi.map((c) => esc(c.modello)).join(" · ") || "nessun pezzo"}</div>
+      ${p.note ? `<div class="meta">${esc(p.note)}</div>` : ""}</div>
+      <div><div class="prezzo">${euro(p.prezzo_vendita)}</div>
+      <select data-pc="${p.id}">${Object.entries(STATI).map(([k, v]) => `<option value="${k}" ${k === p.stato ? "selected" : ""}>${v}</option>`).join("")}</select>
+      <button class="b" data-annulla="${p.id}">Annulla</button></div></div></div>`;
+  }).join("");
+}
+
+// Menu a tendina per socket, memoria e formato: valori preimpostati, quelli già usati nel catalogo, e "scrivi a mano"
+const ALTRO = "__altro__";
+const PREIMPOSTATI = {
+  socket: ["AM4", "AM5", "LGA1200", "LGA1700", "LGA1851", "AM4 AM5 LGA1700", "AM4 AM5 LGA1200 LGA1700 LGA1851"],
+  memoria: ["DDR4", "DDR5"],
+  formato: ["ATX", "mATX", "ITX", "E-ATX"],
+};
+function menuSpecifica(campo, valore, categoria, attributi, vuoto = "—") {
+  const usati = modelli.filter((m) => !categoria || m.categoria === categoria || campo !== "socket").map((m) => m[campo]);
+  const multiplo = campo === "socket" && categoria && categoria !== "dissipatore";
+  const valori = [...new Set([...PREIMPOSTATI[campo], ...usati].filter((v) => v && !(multiplo && v.includes(" "))).concat(valore ? [valore] : []))];
+  return `<select ${attributi}><option value="">${vuoto}</option>` +
+    valori.map((v) => `<option value="${esc(v)}" ${v === valore ? "selected" : ""}>${esc(v)}</option>`).join("") +
+    `<option value="${ALTRO}">✏️ Scrivi a mano…</option></select>`;
+}
+
+function mostraCatalogo(catalogoAperto) {
+  const num = (m, campo, w = 70) => `<input type="number" data-campo="${campo}" value="${m[campo] ?? ""}" style="width:${w}px">`;
+  const txt = (m, campo, w = 90) => `<input data-campo="${campo}" value="${esc(m[campo] ?? "")}" style="width:${w}px">`;
+  const menu = (m, campo) => menuSpecifica(campo, m[campo], m.categoria, `data-campo="${campo}"`);
+  return `<details class="card catalogo" style="margin-top:22px" ${catalogoAperto ? "open" : ""}><summary>⚙️ Catalogo modelli e regole del builder</summary>
+    <p class="meta">Il prezzo di vendita stimato è la somma dei "valore usato" più il ricarico. Il prezzo obiettivo "da cercare" è il prezzo max della ricerca collegata, oppure il valore usato meno 15%. Valori e consumi sono stime da correggere.
+    Socket, memoria e formato si scelgono dal menu. Se manca quello che ti serve, scegli "✏️ Scrivi a mano…". Per un dissipatore che va su più socket, scrivili separati da uno spazio (es. AM4 AM5 LGA1700).</p>
+    <div class="filtri">
+      <label>Ricarico sul valore usato <input type="number" data-imp="ricarico_pc_percento" value="${impostazioni.ricarico_pc_percento}" style="width:70px"> %</label>
+      <label>Margine minimo <input type="number" data-imp="margine_minimo" value="${impostazioni.margine_minimo}" style="width:80px"> €</label>
+      <label>Budget mensile <input type="number" data-imp="budget_mensile" value="${impostazioni.budget_mensile}" style="width:90px"> €</label>
+    </div>
+    <form id="formModello" class="filtri">
+      <b>Nuovo modello:</b>
+      <select id="nmCat">${SLOT.map((k) => `<option value="${k}">${CATEGORIE[k]}</option>`).join("")}</select>
+      <input id="nmNome" placeholder="Nome" required style="width:180px">
+      <input id="nmValore" type="number" placeholder="Valore €" required style="width:90px">
+      ${menuSpecifica("socket", null, null, 'id="nmSocket"', "Socket")}
+      ${menuSpecifica("memoria", null, null, 'id="nmMemoria"', "Memoria")}
+      ${menuSpecifica("formato", null, null, 'id="nmFormato"', "Formato")}
+      <input id="nmConsumo" type="number" placeholder="Consumo W" style="width:100px">
+      <input id="nmPotenza" type="number" placeholder="Potenza W" style="width:100px">
+      <button class="b p">Aggiungi</button>
+    </form>
+    <table>
+      <tr><th>Usa</th><th>Modello</th><th>Valore €</th><th>Socket</th><th>Memoria</th><th>Formato</th><th>Consumo W</th><th>Potenza W</th></tr>
+      ${modelli.map((m) => `<tr data-id="${m.id}">
+        <td><input type="checkbox" data-campo="attivo" ${m.attivo !== false ? "checked" : ""}></td>
+        <td>${txt(m, "nome", 170)}<div class="meta">${esc(CATEGORIE[m.categoria])}</div></td>
+        <td>${num(m, "valore_usato")}</td>
+        <td>${["cpu", "scheda_madre", "dissipatore"].includes(m.categoria) ? menu(m, "socket") : ""}</td>
+        <td>${["scheda_madre", "ram"].includes(m.categoria) ? menu(m, "memoria") : ""}</td>
+        <td>${["scheda_madre", "case"].includes(m.categoria) ? menu(m, "formato") : ""}</td>
+        <td>${["cpu", "gpu"].includes(m.categoria) ? num(m, "consumo_w") : ""}</td>
+        <td>${m.categoria === "alimentatore" ? num(m, "potenza_w") : ""}</td>
+      </tr>`).join("")}
+    </table></details>`;
+}
+
+async function creaPc(b) {
+  const daComprare = SLOT.filter((s) => b.pezzi[s] && b.pezzi[s].tipo !== "magazzino")
+    .map((s) => `${b.pezzi[s].modello.nome} (≤ ${euro(b.pezzi[s].costo)})`);
+  const { data: pc, error } = await db.from("pc").insert({
+    nome: b.salvata?.nome ?? b.nome, prezzo_vendita: b.prezzoVendita,
+    note: daComprare.length ? "Da comprare: " + daComprare.join(", ") : null,
+  }).select().single();
+  if (error) return alert("Errore: " + error.message);
+  const ids = SLOT.filter((s) => b.pezzi[s]?.tipo === "magazzino").map((s) => b.pezzi[s].componente.id);
+  const { error: e2 } = await db.from("componenti").update({ pc_id: pc.id }).in("id", ids);
+  if (e2) alert("Errore: " + e2.message);
+  mostraMagazzino();
+}
+
+async function annullaPc(id) {
+  if (!confirm("Annullare questo PC? I suoi pezzi tornano liberi in magazzino.")) return;
+  await db.from("componenti").update({ pc_id: null }).eq("pc_id", id);
+  await db.from("pc").delete().eq("id", id);
+  mostraMagazzino();
+}
+
+// ------------------------------------------------------------ cerca su Subito
+// Costruisce il link di ricerca di Subito con i tuoi parametri. "Chiedi a Claude" copia una richiesta
+// pronta da incollare nella chat del progetto: Claude apre il link, scarta gli annunci sbagliati
+// e mette quelli buoni nella pagina Offerte. Nessuna ricerca parte da sola.
+const CHAT_PROGETTO = "https://claude.ai/code/project/chan_01Un1A1Uf6k54VfNzbU78RNm";
+const ZONE = {
+  "veneto/verona": "Provincia di Verona",
+  "veneto": "Veneto",
+  "italia": "Tutta Italia",
+};
+
+const CONSEGNE = { tutti: "Ritiro a mano e spedizione", ritiro: "Solo ritiro a mano", spedizione: "Solo spedizione" };
+
+// Subito cerca tutte le parole insieme: le alternative vanno in ricerche separate, divise da "|".
+// "ryzen 7 (5700x3d, 5800x3d)" diventa "5700x3d | 5800x3d": una sigla di modello basta da sola,
+// così si trovano anche gli annunci che non scrivono "ryzen 7". "alimentatore (750w, 850w) gold" resta completo.
+function alternative(query) {
+  const m = /^(.*?)\(([^)]*)\)(.*)$/.exec(query ?? "");
+  if (!m) return [query.trim()];
+  const sigla = (x) => /\d/.test(x) && /[a-z]/i.test(x) && x.length >= 5;
+  return m[2].split(",").map((x) => x.trim()).filter(Boolean)
+    .map((x) => (sigla(x) ? x : `${m[1]} ${x} ${m[3]}`).replace(/\s+/g, " ").trim());
+}
+const paroleDivise = (p) => p.parole.split("|").map((x) => x.trim()).filter(Boolean);
+
+// Ritiro a mano: annunci della zona scelta. Spedizione: annunci spedibili da tutta Italia (filtro shp di Subito).
+function linkSubito(p, modo, parole = p.parole) {
+  const [regione, provincia] = (modo === "spedizione" ? "italia" : p.zona).split("/");
+  const percorso = `https://www.subito.it/annunci-${regione}/vendita/informatica/${provincia ? provincia + "/" : ""}`;
+  const q = new URLSearchParams({ q: parole.trim() });
+  if (p.min) q.set("ps", p.min);
+  if (p.max) q.set("pe", p.max);
+  if (modo === "spedizione") q.set("shp", "true");
+  q.set("order", p.ordine);
+  return percorso + "?" + q.toString();
+}
+
+// Un link per ogni alternativa e per ogni tipo di consegna: [url, etichetta]
+function linkDaUsare(p) {
+  const modi = p.consegna === "tutti" ? [["ritiro", "ritiro a mano"], ["spedizione", "con spedizione"]]
+    : [[p.consegna, p.consegna === "ritiro" ? "ritiro a mano" : "con spedizione"]];
+  const alt = paroleDivise(p);
+  return alt.flatMap((parole) => modi.map(([modo, nome]) =>
+    [linkSubito(p, modo, parole), [alt.length > 1 ? parole : "", modi.length > 1 ? nome : ""].filter(Boolean).join(", ")]));
+}
+
+function richiestaPerClaude(p, ricerca) {
+  const links = linkDaUsare(p);
+  return [
+    `Ricerca Subito per il gestionale`,
+    `Componente: ${ricerca ? ricerca.nome + ` (ricerca n. ${ricerca.id})` : "ricerca personalizzata"}`,
+    ...links.map(([url, nome]) => `Link${nome ? ` (${nome})` : ""}: ${url}`),
+    `Parole da cercare: ${p.parole}`,
+    `Escludi annunci che contengono: ${p.escludi || "nessuna parola"}`,
+    `Prezzo: ${p.min ? "da " + p.min + " € " : ""}fino a ${p.max || "?"} € spedizione inclusa`,
+    `Consegna: ${CONSEGNE[p.consegna]}${p.consegna !== "spedizione" ? ` (ritiro in zona: ${ZONE[p.zona]})` : ""}`,
+    p.note ? `Altre indicazioni: ${p.note}` : "",
+    ``,
+    `Apri ${links.length > 1 ? "i link" : "il link"} con il browser, guarda gli annunci della prima pagina e scarta quelli che non sono proprio il componente cercato (portatili, pezzi rotti, ricambi, PC interi, modelli diversi). ` +
+    `Salva gli annunci validi nel gestionale (tabella annunci, fonte subito, tipo "ricerca Claude") e dimmi i 3 migliori con il link. Non contattare venditori e non comprare niente.`,
+  ].filter((r) => r !== "").join("\n");
+}
+
+function mostraCerca() {
+  const salvati = JSON.parse(localStorage.getItem("cercaSubito2") || "{}");
+  const el = $("#tab-cerca");
+  el.innerHTML = `
+    <div class="card">
+      <h2 class="sez" style="margin-top:0">🔎 Cerca su Subito</h2>
+      <p class="meta">Scegli il componente e i parametri. "Apri su Subito" ti porta ai risultati filtrati (con ritiro e spedizione insieme sono due ricerche: una nella tua zona, una sugli annunci spediti da tutta Italia). "Chiedi a Claude" copia una richiesta pronta: incollala nella chat del progetto e Claude controlla gli annunci per te e mette quelli buoni nella pagina Offerte (serve il PC acceso con l'app Claude aperta).</p>
+      <div class="filtri" style="margin-top:12px">
+        <select id="csRicerca" style="min-width:220px">
+          <option value="">— ricerca personalizzata —</option>
+          ${ricerche.map((r) => `<option value="${r.id}">${esc(r.nome)}</option>`).join("")}
+        </select>
+      </div>
+      <div class="filtri">
+        <label style="flex:1;min-width:220px">Parole da cercare (alternative separate da | )<br><input id="csParole" style="width:100%" placeholder="es. rtx 4070 super"></label>
+        <label style="flex:1;min-width:220px">Parole da escludere (separate da virgola)<br><input id="csEscludi" style="width:100%" placeholder="es. laptop, rotta, ricambi"></label>
+      </div>
+      <div class="filtri">
+        <label>Prezzo min €<br><input id="csMin" type="number" style="width:100px"></label>
+        <label>Prezzo max €<br><input id="csMax" type="number" style="width:100px"></label>
+        <label>Consegna<br><select id="csConsegna">${Object.entries(CONSEGNE).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
+        <label>Zona per il ritiro<br><select id="csZona">${Object.entries(ZONE).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
+        <label>Ordina per<br><select id="csOrdine"><option value="priceasc">Prezzo più basso</option><option value="datedesc">Più recenti</option></select></label>
+      </div>
+      <div class="filtri">
+        <label style="flex:1">Altre indicazioni per Claude (facoltativo)<br><input id="csNote" style="width:100%" placeholder="es. solo modelli con 3 ventole, niente versioni blower"></label>
+      </div>
+      <div class="azioni">
+        <span id="csApri"></span>
+        <button class="b p" id="csClaude">🤖 Chiedi a Claude</button>
+        <span class="meta" id="csEsito"></span>
+      </div>
+      <details style="margin-top:10px"><summary class="meta">Vedi la richiesta che verrà copiata</summary><pre id="csAnteprima" style="white-space:pre-wrap;font-size:12px"></pre></details>
+    </div>`;
+
+  const leggi = () => ({
+    parole: $("#csParole").value, escludi: $("#csEscludi").value, min: $("#csMin").value, max: $("#csMax").value,
+    zona: $("#csZona").value, ordine: $("#csOrdine").value, consegna: $("#csConsegna").value, note: $("#csNote").value,
+  });
+  const ricercaScelta = () => ricerche.find((r) => String(r.id) === $("#csRicerca").value);
+  const aggiorna = () => {
+    const p = leggi();
+    $("#csAnteprima").textContent = richiestaPerClaude(p, ricercaScelta());
+    $("#csZona").disabled = p.consegna === "spedizione";
+    // Un pulsante per ogni ricerca da aprire (con "tutti e 2" sono due)
+    $("#csApri").innerHTML = linkDaUsare(p).map(([url, nome]) =>
+      `<a class="b" style="text-decoration:none;display:inline-block;margin:0 6px 6px 0" target="_blank" rel="noopener" href="${esc(url)}">↗️ Subito${nome ? ": " + esc(nome) : ""}</a>`).join("");
+    const sel = $("#csRicerca").value;
+    if (sel) { salvati[sel] = leggi(); localStorage.setItem("cercaSubito2", JSON.stringify(salvati)); }
+  };
+  const compila = () => {
+    const r = ricercaScelta();
+    const p = (r && salvati[r.id]) || {
+      parole: r ? alternative(r.query).join(" | ") : "",
+      escludi: r ? (r.escludi ?? []).join(", ") : "",
+      min: "", max: r ? r.prezzo_max : "", zona: "veneto/verona", ordine: "priceasc", consegna: "tutti", note: "",
+    };
+    $("#csParole").value = p.parole; $("#csEscludi").value = p.escludi; $("#csMin").value = p.min; $("#csMax").value = p.max;
+    $("#csZona").value = p.zona; $("#csOrdine").value = p.ordine; $("#csConsegna").value = p.consegna ?? "tutti"; $("#csNote").value = p.note;
+    aggiorna();
+  };
+  $("#csRicerca").onchange = compila;
+  el.querySelectorAll("input, select:not(#csRicerca)").forEach((x) => (x.oninput = x.onchange = aggiorna));
+  $("#csClaude").onclick = async () => {
+    if (!$("#csParole").value.trim()) return alert("Scrivi cosa cercare.");
+    const testo = richiestaPerClaude(leggi(), ricercaScelta());
+    try {
+      await navigator.clipboard.writeText(testo);
+      $("#csEsito").textContent = "Richiesta copiata: incollala nella chat del progetto che si sta aprendo.";
+    } catch {
+      $("#csAnteprima").closest("details").open = true;
+      $("#csEsito").textContent = "Non riesco a copiare da solo: copia il testo qui sotto e incollalo nella chat del progetto.";
+    }
+    window.open(CHAT_PROGETTO, "_blank", "noopener");
+  };
+  compila();
+}
+
+// ------------------------------------------------------------ ricerca di mercato
+// Scegli i componenti, "Chiedi a Claude" copia la richiesta: Claude guarda eBay (usato, venduti), Subito e Amazon (nuovo)
+// e salva una proposta in analisi_prezzi. Il riferimento cambia solo quando premi "Applica".
+let analisi = [];
+let esitoCodice = "";
+let esitoNormale = "";
+
+// Codice prezzi da incollare dopo un'analisi approfondita in chat. Solo dati, mai codice eseguito:
+//   GPC1 5=220 1=600 17=520     (numero della ricerca = nuovo riferimento in euro)
+function leggiCodicePrezzi(testo) {
+  const t = String(testo ?? "").trim();
+  if (!/^GPC1\b/i.test(t)) return { errore: 'Il codice deve iniziare con "GPC1".' };
+  const validi = [], scartati = [];
+  for (const pezzo of t.replace(/^GPC1/i, "").split(/[\s;,]+/).filter(Boolean)) {
+    const m = /^(\d+)=(\d+(?:[.,]\d{1,2})?)$/.exec(pezzo);
+    if (!m) { scartati.push(`${pezzo}: formato non valido`); continue; }
+    const r = ricerche.find((x) => x.id === Number(m[1]));
+    const nuovo = Number(m[2].replace(",", "."));
+    if (!r) scartati.push(`${pezzo}: la ricerca n. ${m[1]} non esiste`);
+    else if (!(nuovo > 0)) scartati.push(`${pezzo}: prezzo non valido`);
+    else if (nuovo < r.prezzo_rif / 3 || nuovo > r.prezzo_rif * 3) scartati.push(`${r.nome}: ${euro(nuovo)} è troppo lontano da ${euro(r.prezzo_rif)}, controllalo`);
+    else if (validi.some((v) => v.r.id === r.id)) scartati.push(`${r.nome}: ripetuto`);
+    else validi.push({ r, nuovo });
+  }
+  return { validi, scartati };
+}
+
+// Applica un nuovo riferimento e lo registra, con i valori di prima per poter tornare indietro
+async function applicaRiferimento(r, nuovo, { builder, analisiId, da, nota }) {
+  const modello = modelli.find((m) => m.id === r.modello_id);
+  const prima = builder && modello ? Number(modello.valore_usato) : null;
+  const { error } = await db.from("ricerche").update({ prezzo_rif: nuovo }).eq("id", r.id);
+  if (error) return error;
+  if (builder && modello) await db.from("modelli").update({ valore_usato: nuovo }).eq("id", modello.id);
+  const registro = { stato: "applicata", rif_applicato: nuovo, applicata_da: da, applicata_il: new Date().toISOString(), valore_builder_prima: prima };
+  const { error: e2 } = analisiId
+    ? await db.from("analisi_prezzi").update(registro).eq("id", analisiId)
+    : await db.from("analisi_prezzi").insert({ ...registro, ricerca_id: r.id, origine: "claude", rif_attuale: r.prezzo_rif, rif_proposto: nuovo, note: nota ?? null });
+  return e2;
+}
+const mediana = (x) => (x == null ? "–" : euro(x));
+// eBay accetta le alternative tra parentesi separate da virgola e le esclusioni con il meno davanti
+function linkVendutiEbay(r) {
+  const parole = [r.query, ...(r.escludi ?? []).map((x) => "-" + (x.includes(" ") ? `"${x}"` : x))].join(" ");
+  return "https://www.ebay.it/sch/i.html?" + new URLSearchParams({ _nkw: parole, LH_Sold: "1", LH_Complete: "1", LH_ItemCondition: "3000", _sop: "13" });
+}
+
+function richiestaMercato(scelte) {
+  return [
+    `Ricerca di mercato per il gestionale`,
+    `Componenti:`,
+    ...scelte.map((r) => `- ${r.nome} (ricerca n. ${r.id}): cerca "${alternative(r.query).join('" oppure "')}"${r.escludi?.length ? `, escludi: ${r.escludi.join(", ")}` : ""}. Riferimento attuale ${r.prezzo_rif} €`),
+    ``,
+    `Per ogni componente guarda con il browser: eBay.it usato, prima gli annunci venduti/conclusi e poi quelli in vendita; Subito.it in tutta Italia; Amazon.it per il prezzo del nuovo. ` +
+    `Scarta portatili, pezzi rotti, ricambi, PC interi e modelli diversi. Calcola le mediane (spedizione inclusa dove c'è), proponi un nuovo prezzo di riferimento per l'usato ` +
+    `e salva la proposta nel gestionale (tabella analisi_prezzi), senza cambiare il riferimento: lo applico io. Poi fammi un riassunto breve. Una pagina per sito, niente acquisti.`,
+  ].join("\n");
+}
+
+async function mostraMercato() {
+  const { data } = await db.from("analisi_prezzi").select("*").order("creata_il", { ascending: false }).limit(300);
+  analisi = data ?? [];
+  const ultima = {};
+  for (const a of analisi) if (!ultima[a.ricerca_id]) ultima[a.ricerca_id] = a;
+  const el = $("#tab-mercato");
+  const cella = (v, n) => `${mediana(v)}${n ? `<div class="meta">${n} annunci</div>` : ""}`;
+  el.innerHTML = `
+    <h2 class="sez" style="margin-top:0">📈 Ricerca di mercato</h2>
+    <p class="meta">Due modi per aggiornare i prezzi di riferimento. Ogni cambio finisce nel registro in fondo alla pagina, con il pulsante per tornare indietro. Il riferimento sposta anche il prezzo massimo delle ricerche in Auto.</p>
+    <div class="card" style="border-left:4px solid var(--acc)">
+      <b>⚡ Analisi di mercato veloce</b> <span class="meta">· eBay, direttamente dal gestionale</span>
+      <p class="meta">Guarda i prezzi degli annunci usati su eBay e fa una proposta per ogni componente. Parte da sola ogni lunedì, oppure quando premi il pulsante. Le proposte con dati buoni e cambio piccolo si applicano da sole; le altre restano nella tabella e aspettano il tuo ok (correggi il numero se serve, aiutati con "Vedi venduti").</p>
+      <div class="azioni">
+        <button class="b p" id="mkRicalcola" style="font-size:15px;padding:9px 16px">⚡ Avvia analisi di mercato veloce</button>
+        <span class="meta" id="mkEsito">${esitoNormale}</span>
+      </div>
+      <div class="filtri" style="margin-top:8px">
+        <span class="meta">Applica da sola se:</span>
+        <label><input type="checkbox" id="arAttiva" ${impostazioni.auto_rif_attiva !== false ? "checked" : ""}> attiva</label>
+        <label>almeno <input type="number" id="arMin" min="1" value="${impostazioni.auto_rif_min_annunci ?? 10}" style="width:70px"> annunci validi</label>
+        <label>cambio al massimo del <input type="number" id="arVar" min="0" max="100" value="${impostazioni.auto_rif_max_variazione ?? 10}" style="width:70px"> %</label>
+      </div>
+    </div>
+    <div class="card" style="border-left:4px solid var(--warn)">
+      <b>🔬 Analisi approfondita</b> <span class="meta">· Claude in chat: eBay venduti, Subito, Amazon</span>
+      <p class="meta">1) Spunta i componenti nella tabella qui sotto (ci sono anche "Seleziona tutti" e "Deseleziona tutti") e premi "Chiedi a Claude": la richiesta viene copiata, incollala nella chat del progetto. 2) Alla fine Claude ti manda una riga che inizia con <code>GPC1</code>: incollala qui sotto e premi "Aggiorna prezzi". Incollarla vale come conferma; le righe sbagliate vengono scartate e segnalate.</p>
+      <div class="azioni">
+        <button class="b p" id="mkClaude">🤖 Chiedi a Claude</button>
+      </div>
+      <div class="filtri" style="margin-top:8px">
+        <input id="codicePrezzi" placeholder="GPC1 5=220 1=600 …" style="flex:1;min-width:260px;font-family:monospace">
+        <button class="b p" id="applicaCodice">Aggiorna prezzi</button>
+      </div>
+      ${esitoCodice}
+    </div>
+    <label class="meta" style="display:block;margin:0 0 10px"><input type="checkbox" id="mkBuilder" checked> Quando un riferimento cambia (Applica o codice), aggiorna anche il valore usato nel catalogo del builder</label>
+    <p class="meta">Con 🚫 metti in pausa un componente in questa pagina (la ricerca delle offerte continua); ripremi 🚫 per riattivarlo.</p>
+    <div class="azioni" style="margin-bottom:8px">
+      <button class="b" id="mkTutti">Seleziona tutti</button>
+      <button class="b" id="mkNessuno">Deseleziona tutti</button>
+      <button class="b" id="mkVecchi">Seleziona quelli non controllati da 30 giorni</button>
+      <button class="b p" id="mkInRicerche">📥 Aggiorna prezzi in Ricerche (selezionati)</button>
+    </div>
+    <div style="overflow-x:auto"><table>
+      <tr><th></th><th>Componente</th><th>Riferimento attuale</th><th>eBay venduti</th><th>eBay in vendita</th><th>Subito</th><th>Amazon nuovo</th><th>Proposto</th><th></th></tr>
+      ${ricerche.map((r) => {
+        const a = ultima[r.id];
+        // Proposta automatica con meno di 5 annunci: il server rimette il riferimento attuale, non è una vera proposta
+        const pochi = a?.origine === "server" && ((a.ebay_in_vendita_n ?? 0) < 5 || /troppo poch/i.test(a.note ?? ""));
+        const proposta = a?.stato === "proposta" && !pochi;
+        const diff = a ? a.rif_proposto - r.prezzo_rif : 0;
+        const pausa = r.mercato_attivo === false;
+        return `<tr data-id="${r.id}" class="${pausa ? "pausa" : ""}">
+          <td style="white-space:nowrap"><input type="checkbox" data-sel="${r.id}" ${pausa ? "disabled" : ""}>
+            <button class="b" data-pausa="${r.id}" title="${pausa ? "Riattiva nella ricerca di mercato" : "Metti in pausa nella ricerca di mercato"}" style="padding:2px 6px;${pausa ? "opacity:1;border-color:var(--ko)" : ""}">🚫</button></td>
+          <td>${esc(r.nome)}<div class="meta">${a ? `${a.origine === "server" ? "⚙️ automatica" : "🤖 Claude"} · ${quando(a.creata_il)}${a.stato !== "proposta" ? ` · ${a.stato}` : ""}` : "mai controllato"}</div>
+            <a class="b" style="display:inline-block;margin-top:4px;text-decoration:none" target="_blank" rel="noopener" href="${esc(linkVendutiEbay(r))}">🔎 Vedi venduti</a></td>
+          <td><b>${euro(r.prezzo_rif)}</b><div class="meta">max ${euro(r.prezzo_max)}</div></td>
+          <td>${a ? cella(a.ebay_venduti, a.ebay_venduti_n) : ""}</td>
+          <td>${a ? cella(a.ebay_in_vendita, a.ebay_in_vendita_n) : ""}</td>
+          <td>${a ? cella(a.subito, a.subito_n) : ""}</td>
+          <td>${a ? mediana(a.amazon_nuovo) : ""}</td>
+          <td>${!a ? "" : proposta
+            ? `<input type="number" data-proposto="${a.id}" value="${a.rif_proposto}" style="width:85px"><div class="meta">${diff ? `${diff > 0 ? "+" : ""}${euro(diff)} · ` : ""}correggi se serve</div>`
+            : `<b>${euro(a.rif_applicato ?? a.rif_proposto)}</b>`}
+            ${pochi ? `<span class="meta">dati insufficienti (${a.ebay_in_vendita_n ?? 0} annunci)</span>` : ""}
+            ${a?.origine === "server" && !pochi ? `<div class="meta att">da prezzi richiesti, non venduti</div>` : ""}</td>
+          <td style="white-space:nowrap">${proposta ? `<button class="b p" data-applica="${a.id}">Applica</button> <button class="b" data-scarta="${a.id}">Scarta</button>` : ""}
+            ${a ? `<details><summary class="meta">dettagli</summary><div class="meta" style="max-width:280px;white-space:normal">${esc(a.note ?? "")}
+              ${(a.fonti ?? []).map((f) => f?.url && /^https:\/\//.test(f.url) ? `<br><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.sito ?? "fonte")}</a>` : "").join("")}</div></details>` : ""}</td>
+        </tr>`;
+      }).join("")}
+    </table></div>
+    ${registroPrezzi()}`;
+
+  const scelti = () => ricerche.filter((r) => { const c = el.querySelector(`[data-sel="${r.id}"]`); return c.checked && !c.disabled; });
+  $("#mkTutti").onclick = () => el.querySelectorAll("[data-sel]").forEach((c) => (c.checked = !c.disabled));
+  $("#mkNessuno").onclick = () => el.querySelectorAll("[data-sel]").forEach((c) => (c.checked = false));
+  el.querySelectorAll("[data-pausa]").forEach((b) => b.onclick = async () => {
+    const r = ricerche.find((x) => String(x.id) === b.dataset.pausa);
+    const nuovo = r.mercato_attivo === false;
+    const { error } = await db.from("ricerche").update({ mercato_attivo: nuovo }).eq("id", r.id);
+    if (error) return alert("Errore: " + error.message);
+    r.mercato_attivo = nuovo;
+    mostraMercato();
+  });
+  $("#mkVecchi").onclick = () => el.querySelectorAll("[data-sel]").forEach((c) => {
+    const a = ultima[c.dataset.sel];
+    c.checked = !c.disabled && (!a || Date.now() - new Date(a.creata_il) > 30 * 864e5);
+  });
+  $("#mkRicalcola").onclick = async (e) => {
+    e.target.disabled = true;
+    e.target.textContent = "⏳ Analisi in corso…";
+    $("#mkEsito").textContent = "Sto guardando eBay per tutti i componenti, può volerci un minuto.";
+    const { data, error } = await db.functions.invoke("analisi-prezzi", { method: "POST" });
+    const ora = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+    const riassunto = data && typeof data === "object" && (data.proposte != null || data.applicate != null)
+      ? ` ${data.proposte ?? "?"} proposte, ${data.applicate ?? 0} applicate da sole.` +
+        (data.esiti && typeof data.esiti === "object" ? " Non applicate: " + Object.entries(data.esiti).map(([m, n]) => `${m} ${n}`).join(", ") + "." : "") : "";
+    esitoNormale = error ? `<span class="neg">Errore: ${esc(error.message)}</span>` : `✅ Analisi finita alle ${ora}.${esc(riassunto)}`;
+    await ricaricaPrezzi();
+  };
+  $("#mkClaude").onclick = async () => {
+    const s = scelti();
+    if (!s.length) return alert("Spunta almeno un componente.");
+    const testo = richiestaMercato(s);
+    try { await navigator.clipboard.writeText(testo); $("#mkEsito").textContent = `Richiesta per ${s.length} componenti copiata: incollala nella chat del progetto.`; }
+    catch { prompt("Copia questo testo e incollalo nella chat del progetto:", testo); }
+    window.open(CHAT_PROGETTO, "_blank", "noopener");
+  };
+  el.querySelectorAll("[data-applica]").forEach((b) => b.onclick = async () => {
+    const a = analisi.find((x) => String(x.id) === b.dataset.applica);
+    const r = ricerche.find((x) => x.id === a.ricerca_id);
+    const valore = Number(el.querySelector(`[data-proposto="${a.id}"]`).value);
+    if (!(valore > 0)) return alert("Scrivi un prezzo valido.");
+    if (!confirm(`${r.nome}: riferimento da ${euro(r.prezzo_rif)} a ${euro(valore)}?${r.prezzo_max_auto !== false ? " Anche il prezzo massimo (Auto) si aggiornerà." : ""}`)) return;
+    const error = await applicaRiferimento(r, valore, { builder: $("#mkBuilder").checked, analisiId: a.id, da: "francesco" });
+    if (error) return alert("Errore: " + error.message);
+    await ricaricaPrezzi();
+  });
+  // Porta in Ricerche, tutte insieme, le proposte dei componenti spuntati (dopo una conferma con vecchio e nuovo valore)
+  $("#mkInRicerche").onclick = async () => {
+    const limite = Number(impostazioni.auto_rif_max_variazione ?? 10);
+    const minimo = Number(impostazioni.auto_rif_min_annunci ?? 10);
+    const righe = [];
+    for (const r of scelti()) {
+      const a = ultima[r.id];
+      const campo = a && el.querySelector(`[data-proposto="${a.id}"]`);
+      if (!campo) continue; // nessuna proposta in attesa (o dati insufficienti)
+      const nuovo = Number(campo.value);
+      if (!(nuovo > 0) || nuovo === Number(r.prezzo_rif)) continue;
+      const n = Math.max(a.ebay_venduti_n ?? 0, a.ebay_in_vendita_n ?? 0, a.subito_n ?? 0);
+      const var_ = Math.round(((nuovo - r.prezzo_rif) / r.prezzo_rif) * 100);
+      const avvisi = [n < minimo ? `pochi dati: ${n} annunci` : "", Math.abs(var_) > limite ? `cambio grande` : ""].filter(Boolean);
+      righe.push({ r, a, nuovo, testo: `${avvisi.length ? "⚠️ " : ""}${r.nome}: ${euro(r.prezzo_rif)} → ${euro(nuovo)} (${var_ > 0 ? "+" : ""}${var_}%)${avvisi.length ? " · " + avvisi.join(", ") : ""}${r.prezzo_max_auto === false ? " · Manuale: il prezzo max resta il tuo" : ""}` });
+    }
+    if (!righe.length) return alert("Nessun componente selezionato ha una proposta da applicare. Spunta i componenti con un valore nella colonna Proposto.");
+    if (!confirm(`Aggiorno questi riferimenti in Ricerche?\n\n${righe.map((x) => x.testo).join("\n")}\n\nOgni cambio finisce nel registro e si può annullare con "Torna indietro".`)) return;
+    const builder = $("#mkBuilder").checked;
+    const errori = [];
+    for (const { r, a, nuovo } of righe) {
+      const error = await applicaRiferimento(r, nuovo, { builder, analisiId: a.id, da: "francesco" });
+      if (error) errori.push(`${r.nome}: ${error.message}`);
+    }
+    if (errori.length) alert("Alcuni non sono stati aggiornati:\n" + errori.join("\n"));
+    await ricaricaPrezzi();
+  };
+  const salvaImp = async (campo, valore) => {
+    const { error } = await db.from("impostazioni").update({ [campo]: valore }).eq("id", 1);
+    if (error) return alert("Errore: " + error.message);
+    impostazioni[campo] = valore;
+  };
+  $("#arAttiva").onchange = (e) => salvaImp("auto_rif_attiva", e.target.checked);
+  $("#arMin").onchange = (e) => Number(e.target.value) >= 1 && salvaImp("auto_rif_min_annunci", Math.round(Number(e.target.value)));
+  $("#arVar").onchange = (e) => Number(e.target.value) >= 0 && salvaImp("auto_rif_max_variazione", Number(e.target.value));
+  $("#applicaCodice").onclick = async () => {
+    const { errore, validi, scartati } = leggiCodicePrezzi($("#codicePrezzi").value);
+    if (errore) { esitoCodice = `<div class="meta neg">${esc(errore)}</div>`; return mostraMercato(); }
+    const fatti = [];
+    for (const { r, nuovo } of validi) {
+      if (Number(r.prezzo_rif) === nuovo) { fatti.push(`${esc(r.nome)}: già ${euro(nuovo)}`); continue; }
+      const e = await applicaRiferimento(r, nuovo, { builder: $("#mkBuilder").checked, da: "codice", nota: "Da codice prezzi incollato" });
+      if (e) scartati.push(`${r.nome}: errore ${e.message}`); else fatti.push(`${esc(r.nome)}: ${euro(r.prezzo_rif)} → <b>${euro(nuovo)}</b>`);
+    }
+    esitoCodice = `<div class="meta" style="margin-top:8px">${fatti.length ? `✅ Aggiornati:<br>${fatti.join("<br>")}` : "Nessun prezzo aggiornato."}
+      ${scartati.length ? `<div class="neg" style="margin-top:6px">⚠️ Scartati:<br>${scartati.map(esc).join("<br>")}</div>` : ""}</div>`;
+    await ricaricaPrezzi();
+  };
+  el.querySelectorAll("[data-indietro]").forEach((b) => b.onclick = async () => {
+    const a = analisi.find((x) => String(x.id) === b.dataset.indietro);
+    const r = ricerche.find((x) => x.id === a.ricerca_id);
+    const cambiato = Number(r.prezzo_rif) !== Number(a.rif_applicato);
+    if (!confirm(`${r.nome}: riportare il riferimento a ${euro(a.rif_attuale)}?${cambiato ? ` Attenzione: dopo questo cambio il riferimento è già stato modificato (ora ${euro(r.prezzo_rif)}).` : ""}`)) return;
+    const { error } = await db.from("ricerche").update({ prezzo_rif: a.rif_attuale }).eq("id", r.id);
+    if (error) return alert("Errore: " + error.message);
+    if (a.valore_builder_prima != null && r.modello_id) await db.from("modelli").update({ valore_usato: a.valore_builder_prima }).eq("id", r.modello_id);
+    await db.from("analisi_prezzi").update({ stato: "annullata" }).eq("id", a.id);
+    await ricaricaPrezzi();
+  });
+  el.querySelectorAll("[data-scarta]").forEach((b) => b.onclick = async () => {
+    await db.from("analisi_prezzi").update({ stato: "scartata" }).eq("id", b.dataset.scarta);
+    mostraMercato();
+  });
+}
+
+function registroPrezzi() {
+  const voci = analisi.filter((a) => a.stato === "applicata" || a.stato === "annullata").slice(0, 40);
+  const nome = (id) => ricerche.find((r) => r.id === id)?.nome ?? `ricerca ${id}`;
+  const CHI = { auto: "⚙️ automatico", francesco: "👤 tu", codice: "📋 codice" };
+  return `<h2 class="sez">🧾 Registro dei cambi di riferimento</h2>
+    ${!voci.length ? `<div class="card vuoto">Nessun cambio ancora.</div>` : `<div style="overflow-x:auto"><table>
+      <tr><th>Quando</th><th>Componente</th><th>Da</th><th>A</th><th>Chi</th><th></th></tr>
+      ${voci.map((a) => `<tr class="${a.stato === "annullata" ? "pausa" : ""}">
+        <td>${quando(a.applicata_il ?? a.creata_il)}</td><td>${esc(nome(a.ricerca_id))}</td>
+        <td>${euro(a.rif_attuale)}</td><td><b>${euro(a.rif_applicato ?? a.rif_proposto)}</b></td>
+        <td>${CHI[a.applicata_da] ?? (a.origine === "server" ? CHI.auto : CHI.francesco)}</td>
+        <td>${a.stato === "applicata" ? `<button class="b" data-indietro="${a.id}">↺ Torna indietro</button>` : `<span class="meta">annullato</span>`}</td>
+      </tr>`).join("")}
+    </table></div>`}`;
+}
+
+// Dopo un cambio di riferimento: ricarica ricerche e catalogo (il database ha ricalcolato i massimi)
+async function ricaricaPrezzi() {
+  const [{ data: r }, { data: m }] = await Promise.all([
+    db.from("ricerche").select("*").order("categoria").order("nome"),
+    db.from("modelli").select("*").order("categoria").order("valore_usato", { ascending: false }),
+  ]);
+  if (r) ricerche = r;
+  if (m) modelli = m;
+  await Promise.all([mostraMercato(), mostraRicerche(), mostraBuilder()]);
 }
 
 // ------------------------------------------------------------ ricerche
 async function mostraRicerche() {
+  const pct = Number(impostazioni.sconto_minimo_percento ?? 15);
   $("#tab-ricerche").innerHTML = `
-    <p class="meta">Il controllo automatico usa queste ricerche. Avvisa solo per offerte sotto il prezzo massimo (spedizione inclusa) e almeno il 15% sotto il prezzo di riferimento.</p>
+    <div class="card filtri" style="margin-bottom:12px">
+      <label>Prezzo max automatico: riferimento meno <input type="number" id="impSconto" value="${pct}" min="0" max="90" style="width:70px"> %</label>
+      <label style="margin-left:auto"><input type="checkbox" id="impNotifiche" ${impostazioni.notifiche_app_attive ? "checked" : ""}> Notifiche Vinted / Facebook dal telefono</label>
+    </div>
+    <p class="meta">Avvisa solo per offerte sotto il prezzo massimo, spedizione inclusa. In <b>Auto</b> riferimento e massimo sono legati: se cambi uno, l'altro si aggiorna (massimo = riferimento meno ${pct}%). In <b>Manuale</b> i due prezzi sono indipendenti.</p>
     <table>
-      <tr><th>Attiva</th><th>Componente</th><th>Parole cercate</th><th>Prezzo max</th><th>Riferimento</th></tr>
+      <tr><th>Componente</th><th>Parole cercate</th><th>Riferimento €</th><th>Modalità</th><th>Prezzo max €</th></tr>
       ${ricerche.map((r) => `<tr data-id="${r.id}">
-        <td><input type="checkbox" data-campo="attiva" ${r.attiva ? "checked" : ""}></td>
         <td>${esc(r.nome)}<div class="meta">${esc(CATEGORIE[r.categoria])}</div></td>
         <td><code>${esc(r.query)}</code>${r.escludi?.length ? `<div class="meta">esclude: ${esc(r.escludi.join(", "))}</div>` : ""}</td>
-        <td><input type="number" data-campo="prezzo_max" value="${r.prezzo_max}"> €</td>
-        <td><input type="number" data-campo="prezzo_rif" value="${r.prezzo_rif}"> €</td>
+        <td><input type="number" data-campo="prezzo_rif" value="${r.prezzo_rif}" style="width:80px"></td>
+        <td><select data-campo="prezzo_max_auto" class="${r.prezzo_max_auto === false ? "att" : ""}">
+          <option value="true" ${r.prezzo_max_auto !== false ? "selected" : ""}>Auto −${pct}%</option>
+          <option value="false" ${r.prezzo_max_auto === false ? "selected" : ""}>Manuale</option></select></td>
+        <td><input type="number" data-campo="prezzo_max" value="${r.prezzo_max}" style="width:80px"></td>
       </tr>`).join("")}
     </table>`;
-  document.querySelectorAll("#tab-ricerche input").forEach((inp) => inp.onchange = async () => {
+  // Il database ricalcola i prezzi (trigger): dopo ogni modifica ricarica le ricerche
+  const ricarica = async () => {
+    const [{ data: r }, { data: i }] = await Promise.all([
+      db.from("ricerche").select("*").order("categoria").order("nome"),
+      db.from("impostazioni").select("*").eq("id", 1).maybeSingle(),
+    ]);
+    if (r) ricerche = r;
+    if (i) impostazioni = i;
+    mostraRicerche();
+  };
+  document.querySelectorAll("#tab-ricerche [data-campo]").forEach((inp) => inp.onchange = async () => {
     const id = inp.closest("tr").dataset.id;
-    const valore = inp.type === "checkbox" ? inp.checked : Number(inp.value);
-    const { error } = await db.from("ricerche").update({ [inp.dataset.campo]: valore }).eq("id", id);
+    const campo = inp.dataset.campo;
+    const valore = inp.type === "checkbox" ? inp.checked : campo === "prezzo_max_auto" ? inp.value === "true" : Number(inp.value);
+    // In Auto il database ricalcola l'altro prezzo (riferimento <-> massimo); a Manuale si passa solo dal selettore
+    const { error } = await db.from("ricerche").update({ [campo]: valore }).eq("id", id);
     if (error) alert("Errore: " + error.message);
-    else Object.assign(ricerche.find((r) => String(r.id) === id), { [inp.dataset.campo]: valore });
+    ricarica();
   });
+  $("#impSconto").onchange = async (e) => {
+    const v = Number(e.target.value);
+    if (!(v >= 0 && v < 90)) return mostraRicerche();
+    const { error } = await db.from("impostazioni").update({ sconto_minimo_percento: v }).eq("id", 1);
+    if (error) alert("Errore: " + error.message);
+    ricarica();
+  };
+  $("#impNotifiche").onchange = async (e) => {
+    const { error } = await db.from("impostazioni").update({ notifiche_app_attive: e.target.checked }).eq("id", 1);
+    if (error) alert("Errore: " + error.message);
+    ricarica();
+  };
 }
 
 // ------------------------------------------------------------ notifiche
@@ -266,17 +1314,34 @@ function ascoltaNuoveOfferte() {
   canale = db.channel("annunci-nuovi")
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "annunci" }, (p) => {
       const a = p.new;
-      if ("Notification" in window && Notification.permission === "granted") {
+      if (notificheAccese()) {
         const n = new Notification(a.totale == null ? `${FONTI[a.fonte] ?? a.fonte}: nuovo annuncio` : `${euro(a.totale)} · −${Math.round(a.sconto_pct)}%`, { body: a.titolo, tag: a.fonte + a.id_esterno });
         n.onclick = () => window.open(a.url, "_blank");
       }
       mostraOfferte();
     }).subscribe();
 }
-if ("Notification" in window && Notification.permission === "default") {
-  $("#btnNotifiche").hidden = false;
-  $("#btnNotifiche").onclick = async () => { await Notification.requestPermission(); $("#btnNotifiche").hidden = true; };
+// Il pulsante resta sempre: accende o spegne le notifiche del gestionale (la scelta resta salvata in questo browser)
+const notificheAccese = () => "Notification" in window && Notification.permission === "granted" && localStorage.getItem("notifiche") !== "off";
+function aggiornaPulsanteNotifiche() {
+  const b = $("#btnNotifiche");
+  if (!("Notification" in window)) return (b.hidden = true);
+  b.hidden = false;
+  b.textContent = notificheAccese() ? "🔕 Disattiva notifiche" : "🔔 Attiva notifiche";
 }
+$("#btnNotifiche").onclick = async () => {
+  if (notificheAccese()) localStorage.setItem("notifiche", "off");
+  else {
+    if (Notification.permission === "denied") return alert("Le notifiche sono bloccate dal browser: riattivale dal lucchetto accanto all'indirizzo, poi riprova.");
+    if (Notification.permission !== "granted") await Notification.requestPermission();
+    if (Notification.permission === "granted") localStorage.setItem("notifiche", "on");
+  }
+  aggiornaPulsanteNotifiche();
+};
+aggiornaPulsanteNotifiche();
+
+// App installabile (solo quando il gestionale è online, non da file locale)
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
 
 avvia();
 </script>
