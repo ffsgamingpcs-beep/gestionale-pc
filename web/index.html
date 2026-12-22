@@ -1060,7 +1060,9 @@ function richiestaPerClaude(voci, idStorico) {
     `Per ogni componente apri i suoi link con il browser, uno alla volta, guarda gli annunci della prima pagina e scarta quelli che non sono proprio il componente cercato (portatili, pezzi rotti, ricambi, PC interi, modelli diversi). ` +
     `Salva gli annunci validi nel gestionale (tabella annunci, fonte subito, facebook o vinted, tipo "ricerca Claude", con il numero di ricerca di quel componente) e dimmi i 3 migliori${piu ? " per ogni componente" : ""} con il link. ` +
     `Su Facebook e Vinted non accedere all'account (chiudi gli inviti a iscriverti), apri solo la prima pagina; su Facebook controlla nell'annuncio se c'è la spedizione, su Vinted conta spedizione e protezione acquisti nel totale. Non contattare venditori e non comprare niente.`,
-    idStorico ? `Storico n. ${idStorico}: alla fine aggiorna la riga ${idStorico} della tabella storico_ricerche con stato "completata", trovati (annunci validi visti), nuovi (annunci salvati), completata_il = now() e una nota breve.` : "",
+    // Senza numero (testo copiato a mano dall'anteprima) Claude crea lui la riga dello storico
+    idStorico ? `Storico n. ${idStorico}: alla fine aggiorna la riga ${idStorico} della tabella storico_ricerche con stato "completata", trovati (annunci validi visti), nuovi (annunci salvati), completata_il = now() e una nota breve.`
+      : `Storico: questa richiesta non ha un numero. Alla fine aggiungi una riga alla tabella storico_ricerche (origine "claude", voci = componenti con i loro filtri, stato "completata", trovati, nuovi, completata_il = now() e una nota breve).`,
   ].filter((r, i, a) => r !== "" || (i > 0 && a[i - 1] !== "")).join("\n");
 }
 
