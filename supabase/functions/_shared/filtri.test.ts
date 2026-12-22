@@ -24,3 +24,12 @@ console.log("tutti i test passati");
   if (valuta(a2("Corsair Vengeance titanium 16GB DDR5"), r2, imp2) === null) throw new Error("titanium");
   console.log("escluse ok");
 }
+{
+  const imp3 = { sconto_minimo_percento: 15, includi_aste: true, parole_escluse_globali: [] };
+  const r3 = { id: 1, nome: "x", query: "rtx 3080", escludi: [], prezzo_max: 340, prezzo_rif: 400 };
+  const asta = daEbay({ itemId: "9", title: "RTX 3080", buyingOptions: ["AUCTION"], price: { value: "1" }, currentBidPrice: { value: "50" }, bidCount: 3, itemEndDate: "2026-12-23T10:00:00.000Z" });
+  if (asta.scade_il !== "2026-12-23T10:00:00.000Z" || asta.num_offerte !== 3 || asta.prezzo !== 50) throw new Error("asta campi");
+  if (valuta(asta, r3, imp3) === null) throw new Error("asta bassa scartata");
+  if (valuta({ ...asta, tipo: "compralo subito" }, r3, imp3) !== null) throw new Error("soglia 40%");
+  console.log("aste ok");
+}

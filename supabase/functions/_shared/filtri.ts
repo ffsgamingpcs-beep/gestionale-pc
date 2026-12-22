@@ -26,6 +26,8 @@ export interface Annuncio {
   venditore: string;
   luogo: string;
   url: string;
+  scade_il?: string | null;
+  num_offerte?: number | null;
 }
 
 /** Ritorna { totale, sconto_pct } se l'annuncio è un'offerta valida, altrimenti null.
@@ -41,8 +43,9 @@ export function valuta(a: Annuncio, r: Ricerca, imp: Impostazioni): { totale: nu
   }
   const totale = a.prezzo + (a.spedizione ?? 0);
   if (totale > Number(r.prezzo_max)) return null;
-  // sotto il 40% del riferimento è quasi sempre un accessorio, una scatola o un pezzo rotto
-  if (totale < Number(r.prezzo_rif) * 0.4) return null;
+  // sotto il 40% del riferimento è quasi sempre un accessorio, una scatola o un pezzo rotto;
+  // non vale per le aste, che partono basse e salgono
+  if (a.tipo !== "asta" && totale < Number(r.prezzo_rif) * 0.4) return null;
   const sconto = Number(r.prezzo_rif) > 0 ? (1 - totale / Number(r.prezzo_rif)) * 100 : 0;
   return { totale: Math.round(totale * 100) / 100, sconto_pct: Math.round(sconto * 10) / 10 };
 }
@@ -71,5 +74,7 @@ export function daEbay(it: any): Annuncio {
     venditore: "",
     luogo: [l.city, l.country].filter(Boolean).join(", "),
     url: it.itemWebUrl ?? "",
+    scade_il: asta ? (it.itemEndDate ?? null) : null,
+    num_offerte: asta ? Number(it.bidCount ?? 0) : null,
   };
 }
