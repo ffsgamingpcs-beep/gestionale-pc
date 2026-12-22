@@ -156,6 +156,7 @@ let impostazioni = { budget_mensile: 1000, ricarico_pc_percento: 10, margine_min
 let filtroStato = "attivi";
 let filtroRicerca = "";
 let vistaOfferte = "convenienti";
+let filtroFonte = ""; // store scelto in Offerte ("" = tutti)
 let pannelloEbayAperto = false;
 const eAsta = (a) => a.tipo === "asta";
 function quantoManca(t) {
@@ -222,7 +223,8 @@ async function mostraOfferte() {
   const visibiliTutti = (annunci ?? []).filter((a) => !(a.fonte === "ebay" && ebaySpento.has(a.ricerca_id)));
   // il filtro per componente si applica qui; i bundle contano per ogni pezzo riconosciuto
   const diComponente = (a, id) => String(a.ricerca_id) === String(id) || (a.bundle && (a.bundle_pezzi ?? []).some((p) => String(p.ricerca_id) === String(id)));
-  const visibili = filtroRicerca ? visibiliTutti.filter((a) => diComponente(a, filtroRicerca)) : visibiliTutti;
+  const delComponente = filtroRicerca ? visibiliTutti.filter((a) => diComponente(a, filtroRicerca)) : visibiliTutti;
+  const visibili = filtroFonte ? delComponente.filter((a) => a.fonte === filtroFonte) : delComponente;
   // i bundle (più pezzi nello stesso annuncio) hanno una sezione tutta loro
   const tutti = visibili.filter((a) => !a.bundle);
   const bundle = visibili.filter((a) => a.bundle);
@@ -239,7 +241,10 @@ async function mostraOfferte() {
   const inVista = (a) => vistaOfferte === "bundle" ? a.bundle
     : vistaOfferte === "aste" ? !a.bundle && eAsta(a) && !(a.scade_il && new Date(a.scade_il) < Date.now())
     : vistaOfferte === "convenienti" ? !a.bundle && !eAsta(a) && a.totale != null : !a.bundle;
-  const baseConteggio = visibiliTutti.filter(inVista);
+  const baseConteggio = visibiliTutti.filter((a) => inVista(a) && (!filtroFonte || a.fonte === filtroFonte));
+  // conteggio per store: sezione aperta e componente scelto, senza il filtro store
+  const perStore = delComponente.filter(inVista);
+  const contaStore = (f) => perStore.filter((a) => a.fonte === f).length;
   const contaPer = (id) => baseConteggio.filter((a) => diComponente(a, id)).length;
   const el = $("#tab-offerte");
   el.innerHTML = `
@@ -262,6 +267,11 @@ async function mostraOfferte() {
     </details>
     <div class="filtri">
       ${Object.entries(VISTE).map(([k, [t, l]]) => `<button class="b ${k === vistaOfferte ? "p" : ""}" data-vista="${k}">${t} (${l.length})</button>`).join("")}
+    </div>
+    <div class="filtri">
+      <span class="meta">Store:</span>
+      <button class="b ${!filtroFonte ? "p" : ""}" data-fonte-filtro="">Tutti (${perStore.length})</button>
+      ${Object.entries(FONTI).map(([f, nome]) => `<button class="b ${filtroFonte === f ? "p" : ""}" data-fonte-filtro="${f}" ${!contaStore(f) && filtroFonte !== f ? 'style="opacity:.5"' : ""}>${nome} (${contaStore(f)})</button>`).join("")}
     </div>
     <p class="meta">${{
       convenienti: "Offerte a prezzo fisso, dalla più conveniente: conta quanto costano sotto il prezzo di riferimento, spedizione inclusa. Le aste sono a parte, perché il prezzo può ancora salire.",
@@ -305,6 +315,7 @@ async function mostraOfferte() {
   $("#filtroStato").onchange = (e) => { filtroStato = e.target.value; mostraOfferte(); };
   $("#filtroRicerca").onchange = (e) => { filtroRicerca = e.target.value; mostraOfferte(); };
   el.querySelectorAll("[data-vista]").forEach((b) => b.onclick = () => { vistaOfferte = b.dataset.vista; mostraOfferte(); });
+  el.querySelectorAll("[data-fonte-filtro]").forEach((b) => b.onclick = () => { filtroFonte = b.dataset.fonteFiltro; mostraOfferte(); });
   if (pannelloEbayAperto) $("#pannelloEbay").open = true;
   $("#pannelloEbay").ontoggle = (e) => (pannelloEbayAperto = e.target.open);
   const salvaEbay = async (ids, valore) => {
