@@ -1,7 +1,7 @@
 // Service worker: rende il gestionale installabile e lo apre anche con rete assente o lenta.
 // Strategia: prima la rete (così vedi sempre l'ultima versione), la copia salvata solo se la rete non risponde.
 // I dati (Supabase) non passano di qui: arrivano sempre dal cloud.
-const CACHE = "gestionale-v3";
+const CACHE = "gestionale-v4";
 const FILE = ["./", "./index.html", "./manifest.webmanifest", "./icona-192.png", "./icona-512.png"];
 
 self.addEventListener("install", (e) => {
@@ -35,6 +35,8 @@ self.addEventListener("notificationclick", (e) => {
   const url = e.notification.data?.url || self.registration.scope;
   e.waitUntil((async () => {
     const finestre = await clients.matchAll({ type: "window", includeUncontrolled: true });
+    // Link esterni (es. asta eBay): scheda nuova, la finestra del gestionale resta com'è
+    if (!url.startsWith(self.registration.scope)) return clients.openWindow(url);
     const aperta = finestre.find((c) => c.url.startsWith(self.registration.scope));
     if (aperta) { await aperta.focus(); return aperta.navigate(url).catch(() => {}); }
     return clients.openWindow(url);

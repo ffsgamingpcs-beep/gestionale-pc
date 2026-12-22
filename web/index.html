@@ -1518,6 +1518,8 @@ async function mostraRicerche() {
         <span class="meta">Tipi:</span>
         ${[["offerta", "Compralo subito"], ["asta", "Aste"], ["bundle", "Bundle"], ["avviso", "Avvisi Subito senza prezzo"]].map(([k, n]) =>
           `<label><input type="checkbox" data-push-tipo="${k}" ${(impostazioni.push_tipi ?? ["offerta", "bundle"]).includes(k) ? "checked" : ""}> ${n}</label>`).join("")}
+        <label><input type="checkbox" id="pushAsteSalvate" ${impostazioni.push_aste_salvate !== false ? "checked" : ""}> Aste salvate (⭐ Interessante) in scadenza</label>
+        <label>avvisami <input id="pushAnticipi" value="${(impostazioni.push_aste_anticipi ?? [60, 15]).join(", ")}" style="width:90px"> minuti prima</label><br>
         <label>Sconto minimo <input type="number" id="pushSconto" min="0" max="90" value="${impostazioni.push_sconto_min ?? 0}" style="width:60px"> % sul riferimento</label>
       </div>
       <details id="pushComponenti"><summary class="meta">Componenti per cui ricevere notifiche (${ricerche.filter((r) => r.push_attivo !== false).length} di ${ricerche.length})</summary>
@@ -1579,6 +1581,12 @@ async function mostraRicerche() {
   const scelti = (attr) => [...document.querySelectorAll(`#tab-ricerche [${attr}]:checked`)].map((c) => c.getAttribute(attr));
   document.querySelectorAll("#tab-ricerche [data-push-fonte]").forEach((c) => c.onchange = () => salvaPushImp("push_fonti", scelti("data-push-fonte")));
   document.querySelectorAll("#tab-ricerche [data-push-tipo]").forEach((c) => c.onchange = () => salvaPushImp("push_tipi", scelti("data-push-tipo")));
+  $("#pushAsteSalvate").onchange = (e) => salvaPushImp("push_aste_salvate", e.target.checked);
+  $("#pushAnticipi").onchange = (e) => {
+    const v = [...new Set(e.target.value.split(/[,; ]+/).filter(Boolean).map(Number))].sort((a, b) => b - a);
+    if (!v.length || v.length > 5 || v.some((x) => !Number.isInteger(x) || x < 1 || x > 1440)) return alert("Scrivi da 1 a 5 numeri interi di minuti tra 1 e 1440, separati da virgola (es. 60, 15).");
+    salvaPushImp("push_aste_anticipi", v);
+  };
   $("#pushSconto").onchange = (e) => { const v = Number(e.target.value); if (v >= 0 && v <= 90) salvaPushImp("push_sconto_min", v); else alert("Scrivi uno sconto tra 0 e 90."); };
   const salvaPushRic = async (ids, valore) => {
     const { error } = await db.from("ricerche").update({ push_attivo: valore }).in("id", ids);
