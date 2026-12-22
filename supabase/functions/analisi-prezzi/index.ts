@@ -36,7 +36,8 @@ async function tokenEbay(): Promise<string> {
 
 /** Prezzi totali (spedizione inclusa) degli usati a prezzo fisso, venduti dall'Italia,
  *  da 0,4 a 2 volte il riferimento attuale (così entrano anche quelli sopra il prezzo massimo). */
-async function prezziInVendita(token: string, r: Ricerca, imp: Impostazioni): Promise<number[]> {
+type Campione = { prezzi: number[]; vecchi: number; senzaData: number };
+async function prezziInVendita(token: string, r: Ricerca, imp: Impostazioni, maxGiorni: number): Promise<Campione> {
   const rif = Number(r.prezzo_rif);
   // per le RAM da portatile "notebook" e "laptop" sono normali nel titolo
   const extra = /sodimm/i.test(r.query) ? PAROLE_PC.filter((p) => !["notebook", "laptop", "portatile"].includes(p)) : PAROLE_PC;
@@ -55,16 +56,27 @@ async function prezziInVendita(token: string, r: Ricerca, imp: Impostazioni): Pr
     },
   });
   if (!res.ok) throw new Error(`ricerca '${r.nome}': ${res.status}`);
-  return ((await res.json()).itemSummaries ?? [])
+  // annunci pubblicati da più di maxGiorni: fuori dalla media (chi non vende da mesi chiede troppo).
+  // Se eBay non dà la data di pubblicazione l'annuncio resta, e la nota lo dice.
+  const limite = Date.now() - maxGiorni * 86400_000;
+  let vecchi = 0, senzaData = 0;
+  const prezzi = ((await res.json()).itemSummaries ?? [])
     // i pezzi rotti abbasserebbero le proposte
     .filter((it: unknown) => !perRicambi(it))
     // niente aste, nemmeno quelle con "Compralo subito": passano il filtro FIXED_PRICE ma il prezzo sarebbe l'offerta attuale
     .filter((it: { buyingOptions?: string[] }) => !(it.buyingOptions ?? []).includes("AUCTION"))
     // inserzioni con varianti (1/2/4 TB...): il prezzo mostrato è della più economica, quindi fuori dal campione
     .filter((it: { itemGroupHref?: string; itemId?: string }) => !it.itemGroupHref && /\|0$/.test(it.itemId ?? "|0"))
+    .filter((it: { title?: string }) => corrisponde(it.title ?? "", r.query) && !escluso(it.title ?? "", conPc, imp))
+    .filter((it: { itemCreationDate?: string }) => {
+      const t = Date.parse(it.itemCreationDate ?? "");
+      if (Number.isNaN(t)) { senzaData++; return true; }
+      if (t < limite) { vecchi++; return false; }
+      return true;
+    })
     .map(daEbay)
-    .filter((a: { titolo: string }) => corrisponde(a.titolo, r.query) && !escluso(a.titolo, conPc, imp))
     .map((a: { prezzo: number; spedizione: number | null }) => a.prezzo + (a.spedizione ?? 0));
+  return { prezzi, vecchi, senzaData };
 }
 
 Deno.serve(async (req) => {
@@ -97,9 +109,13 @@ Deno.serve(async (req) => {
   const righe = [];
   const errori: string[] = [];
   const sotto = Number((imp as { rif_sotto_media_pct?: number })?.rif_sotto_media_pct ?? 15);
+  const maxGiorni = Number((imp as { eta_max_annunci_giorni?: number })?.eta_max_annunci_giorni ?? 60);
   for (const r of (ricerche ?? []) as Ricerca[]) {
     try {
-      const { mediana, usati, quartile } = medianaPulita(await prezziInVendita(token, r, imp as Impostazioni));
+      const { prezzi, vecchi, senzaData } = await prezziInVendita(token, r, imp as Impostazioni, maxGiorni);
+      const { mediana, usati, quartile } = medianaPulita(prezzi);
+      const eta = ` Esclusi ${vecchi} annunci pubblicati da più di ${maxGiorni} giorni` +
+        (senzaData ? `; ${senzaData} senza data di pubblicazione tenuti.` : ".");
       const bastano = mediana !== null && quartile !== null && usati >= MINIMO_ANNUNCI;
       righe.push({
         ricerca_id: r.id,
@@ -112,8 +128,8 @@ Deno.serve(async (req) => {
         rif_proposto: bastano ? Math.round(mediana! * (1 - sotto / 100)) : r.prezzo_rif,
         stato: "proposta",
         note: bastano
-          ? `Prezzi RICHIESTI (non di vendita) di ${usati} annunci usati attivi su eBay.it dall'Italia, spedizione inclusa: mediana ${mediana} € (primo quartile ${quartile} €), proposta = mediana meno ${sotto}%. Controlla i venduti prima di applicare.`
-          : `Solo ${usati} annunci usati attivi su eBay.it: troppo pochi per una proposta, riferimento lasciato invariato.`,
+          ? `Prezzi RICHIESTI (non di vendita) di ${usati} annunci usati attivi su eBay.it dall'Italia, spedizione inclusa: mediana ${mediana} € (primo quartile ${quartile} €), proposta = mediana meno ${sotto}%. Controlla i venduti prima di applicare.${eta}`
+          : `Solo ${usati} annunci usati attivi su eBay.it: troppo pochi per una proposta, riferimento lasciato invariato.${eta}`,
       });
     } catch (e) {
       errori.push(String(e));
