@@ -985,6 +985,42 @@ function mostraCerca() {
 // Scegli i componenti, "Chiedi a Claude" copia la richiesta: Claude guarda eBay (usato, venduti), Subito e Amazon (nuovo)
 // e salva una proposta in analisi_prezzi. Il riferimento cambia solo quando premi "Applica".
 let analisi = [];
+let esitoCodice = "";
+let esitoNormale = "";
+
+// Codice prezzi da incollare dopo un'analisi approfondita in chat. Solo dati, mai codice eseguito:
+//   GPC1 5=220 1=600 17=520     (numero della ricerca = nuovo riferimento in euro)
+function leggiCodicePrezzi(testo) {
+  const t = String(testo ?? "").trim();
+  if (!/^GPC1\b/i.test(t)) return { errore: 'Il codice deve iniziare con "GPC1".' };
+  const validi = [], scartati = [];
+  for (const pezzo of t.replace(/^GPC1/i, "").split(/[\s;,]+/).filter(Boolean)) {
+    const m = /^(\d+)=(\d+(?:[.,]\d{1,2})?)$/.exec(pezzo);
+    if (!m) { scartati.push(`${pezzo}: formato non valido`); continue; }
+    const r = ricerche.find((x) => x.id === Number(m[1]));
+    const nuovo = Number(m[2].replace(",", "."));
+    if (!r) scartati.push(`${pezzo}: la ricerca n. ${m[1]} non esiste`);
+    else if (!(nuovo > 0)) scartati.push(`${pezzo}: prezzo non valido`);
+    else if (nuovo < r.prezzo_rif / 3 || nuovo > r.prezzo_rif * 3) scartati.push(`${r.nome}: ${euro(nuovo)} è troppo lontano da ${euro(r.prezzo_rif)}, controllalo`);
+    else if (validi.some((v) => v.r.id === r.id)) scartati.push(`${r.nome}: ripetuto`);
+    else validi.push({ r, nuovo });
+  }
+  return { validi, scartati };
+}
+
+// Applica un nuovo riferimento e lo registra, con i valori di prima per poter tornare indietro
+async function applicaRiferimento(r, nuovo, { builder, analisiId, da, nota }) {
+  const modello = modelli.find((m) => m.id === r.modello_id);
+  const prima = builder && modello ? Number(modello.valore_usato) : null;
+  const { error } = await db.from("ricerche").update({ prezzo_rif: nuovo }).eq("id", r.id);
+  if (error) return error;
+  if (builder && modello) await db.from("modelli").update({ valore_usato: nuovo }).eq("id", modello.id);
+  const registro = { stato: "applicata", rif_applicato: nuovo, applicata_da: da, applicata_il: new Date().toISOString(), valore_builder_prima: prima };
+  const { error: e2 } = analisiId
+    ? await db.from("analisi_prezzi").update(registro).eq("id", analisiId)
+    : await db.from("analisi_prezzi").insert({ ...registro, ricerca_id: r.id, origine: "claude", rif_attuale: r.prezzo_rif, rif_proposto: nuovo, note: nota ?? null });
+  return e2;
+}
 const mediana = (x) => (x == null ? "–" : euro(x));
 // eBay accetta le alternative tra parentesi separate da virgola e le esclusioni con il meno davanti
 function linkVendutiEbay(r) {
@@ -1012,18 +1048,38 @@ async function mostraMercato() {
   const el = $("#tab-mercato");
   const cella = (v, n) => `${mediana(v)}${n ? `<div class="meta">${n} annunci</div>` : ""}`;
   el.innerHTML = `
-    <div class="card">
-      <h2 class="sez" style="margin-top:0">📈 Ricerca di mercato</h2>
-      <p class="meta">Spunta i componenti e premi "Chiedi a Claude": incolli la richiesta nella chat del progetto e Claude controlla nel browser eBay (usato, soprattutto i venduti), Subito (prezzi richiesti) e Amazon (prezzo del nuovo, fa da tetto). Ogni settimana arriva anche una proposta ⚙️ automatica, calcolata sui prezzi richiesti degli annunci eBay attivi: prima di applicarla controlla i prezzi veri con "Vedi venduti" e correggi il numero se serve. Il riferimento cambia solo se premi <b>Applica</b>. Ricorda che il riferimento sposta anche i prezzi massimi in Auto. Con 🚫 metti in pausa un componente qui (la ricerca delle offerte continua); ripremi 🚫 per riattivarlo.</p>
+    <h2 class="sez" style="margin-top:0">📈 Ricerca di mercato</h2>
+    <p class="meta">Due modi per aggiornare i prezzi di riferimento. Ogni cambio finisce nel registro in fondo alla pagina, con il pulsante per tornare indietro. Il riferimento sposta anche il prezzo massimo delle ricerche in Auto.</p>
+    <div class="card" style="border-left:4px solid var(--acc)">
+      <b>⚡ Analisi di mercato veloce</b> <span class="meta">· eBay, direttamente dal gestionale</span>
+      <p class="meta">Guarda i prezzi degli annunci usati su eBay e fa una proposta per ogni componente. Parte da sola ogni lunedì, oppure quando premi il pulsante. Le proposte con dati buoni e cambio piccolo si applicano da sole; le altre restano nella tabella e aspettano il tuo ok (correggi il numero se serve, aiutati con "Vedi venduti").</p>
+      <div class="azioni">
+        <button class="b p" id="mkRicalcola" style="font-size:15px;padding:9px 16px">⚡ Avvia analisi di mercato veloce</button>
+        <span class="meta" id="mkEsito">${esitoNormale}</span>
+      </div>
+      <div class="filtri" style="margin-top:8px">
+        <span class="meta">Applica da sola se:</span>
+        <label><input type="checkbox" id="arAttiva" ${impostazioni.auto_rif_attiva !== false ? "checked" : ""}> attiva</label>
+        <label>almeno <input type="number" id="arMin" min="1" value="${impostazioni.auto_rif_min_annunci ?? 10}" style="width:70px"> annunci validi</label>
+        <label>cambio al massimo del <input type="number" id="arVar" min="0" max="100" value="${impostazioni.auto_rif_max_variazione ?? 10}" style="width:70px"> %</label>
+      </div>
+    </div>
+    <div class="card" style="border-left:4px solid var(--warn)">
+      <b>🔬 Analisi approfondita</b> <span class="meta">· Claude in chat: eBay venduti, Subito, Amazon</span>
+      <p class="meta">1) Spunta i componenti nella tabella e premi "Chiedi a Claude": la richiesta viene copiata, incollala nella chat del progetto. 2) Alla fine Claude ti manda una riga che inizia con <code>GPC1</code>: incollala qui sotto e premi "Aggiorna prezzi". Incollarla vale come conferma; le righe sbagliate vengono scartate e segnalate.</p>
       <div class="azioni">
         <button class="b" id="mkTutti">Seleziona tutti</button>
         <button class="b" id="mkVecchi">Seleziona quelli non controllati da 30 giorni</button>
         <button class="b p" id="mkClaude">🤖 Chiedi a Claude</button>
-        <button class="b" id="mkRicalcola" title="Rifà subito la proposta automatica sugli annunci eBay attivi">⚙️ Ricalcola proposte automatiche</button>
-        <span class="meta" id="mkEsito"></span>
       </div>
-      <label class="meta" style="display:block;margin-top:8px"><input type="checkbox" id="mkBuilder" checked> Quando applico, aggiorna anche il valore usato nel catalogo del builder</label>
+      <div class="filtri" style="margin-top:8px">
+        <input id="codicePrezzi" placeholder="GPC1 5=220 1=600 …" style="flex:1;min-width:260px;font-family:monospace">
+        <button class="b p" id="applicaCodice">Aggiorna prezzi</button>
+      </div>
+      ${esitoCodice}
     </div>
+    <label class="meta" style="display:block;margin:0 0 10px"><input type="checkbox" id="mkBuilder" checked> Quando un riferimento cambia (Applica o codice), aggiorna anche il valore usato nel catalogo del builder</label>
+    <p class="meta">Con 🚫 metti in pausa un componente in questa pagina (la ricerca delle offerte continua); ripremi 🚫 per riattivarlo.</p>
     <div style="overflow-x:auto"><table>
       <tr><th></th><th>Componente</th><th>Riferimento attuale</th><th>eBay venduti</th><th>eBay in vendita</th><th>Subito</th><th>Amazon nuovo</th><th>Proposto</th><th></th></tr>
       ${ricerche.map((r) => {
@@ -1053,7 +1109,8 @@ async function mostraMercato() {
               ${(a.fonti ?? []).map((f) => f?.url && /^https:\/\//.test(f.url) ? `<br><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.sito ?? "fonte")}</a>` : "").join("")}</div></details>` : ""}</td>
         </tr>`;
       }).join("")}
-    </table></div>`;
+    </table></div>
+    ${registroPrezzi()}`;
 
   const scelti = () => ricerche.filter((r) => { const c = el.querySelector(`[data-sel="${r.id}"]`); return c.checked && !c.disabled; });
   $("#mkTutti").onclick = () => el.querySelectorAll("[data-sel]").forEach((c) => (c.checked = !c.disabled));
@@ -1071,10 +1128,14 @@ async function mostraMercato() {
   });
   $("#mkRicalcola").onclick = async (e) => {
     e.target.disabled = true;
-    $("#mkEsito").textContent = "Calcolo in corso, può volerci un minuto…";
-    const { error } = await db.functions.invoke("analisi-prezzi", { method: "POST" });
-    if (!error) await mostraMercato(); else e.target.disabled = false;
-    $("#mkEsito").textContent = error ? "Errore: " + error.message : "Proposte automatiche aggiornate.";
+    e.target.textContent = "⏳ Analisi in corso…";
+    $("#mkEsito").textContent = "Sto guardando eBay per tutti i componenti, può volerci un minuto.";
+    const { data, error } = await db.functions.invoke("analisi-prezzi", { method: "POST" });
+    const ora = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+    const riassunto = data && typeof data === "object" && (data.proposte != null || data.applicate != null)
+      ? ` ${data.proposte ?? "?"} proposte, ${data.applicate ?? 0} applicate da sole.` : "";
+    esitoNormale = error ? `<span class="neg">Errore: ${esc(error.message)}</span>` : `✅ Analisi finita alle ${ora}.${esc(riassunto)}`;
+    await ricaricaPrezzi();
   };
   $("#mkClaude").onclick = async () => {
     const s = scelti();
@@ -1090,16 +1151,73 @@ async function mostraMercato() {
     const valore = Number(el.querySelector(`[data-proposto="${a.id}"]`).value);
     if (!(valore > 0)) return alert("Scrivi un prezzo valido.");
     if (!confirm(`${r.nome}: riferimento da ${euro(r.prezzo_rif)} a ${euro(valore)}?${r.prezzo_max_auto !== false ? " Anche il prezzo massimo (Auto) si aggiornerà." : ""}`)) return;
-    const { error } = await db.from("ricerche").update({ prezzo_rif: valore }).eq("id", r.id);
+    const error = await applicaRiferimento(r, valore, { builder: $("#mkBuilder").checked, analisiId: a.id, da: "francesco" });
     if (error) return alert("Errore: " + error.message);
-    if ($("#mkBuilder").checked && r.modello_id) await db.from("modelli").update({ valore_usato: valore }).eq("id", r.modello_id);
-    await db.from("analisi_prezzi").update({ stato: "applicata", rif_applicato: valore }).eq("id", a.id);
-    await caricaTutto();
+    await ricaricaPrezzi();
+  });
+  const salvaImp = async (campo, valore) => {
+    const { error } = await db.from("impostazioni").update({ [campo]: valore }).eq("id", 1);
+    if (error) return alert("Errore: " + error.message);
+    impostazioni[campo] = valore;
+  };
+  $("#arAttiva").onchange = (e) => salvaImp("auto_rif_attiva", e.target.checked);
+  $("#arMin").onchange = (e) => Number(e.target.value) >= 1 && salvaImp("auto_rif_min_annunci", Math.round(Number(e.target.value)));
+  $("#arVar").onchange = (e) => Number(e.target.value) >= 0 && salvaImp("auto_rif_max_variazione", Number(e.target.value));
+  $("#applicaCodice").onclick = async () => {
+    const { errore, validi, scartati } = leggiCodicePrezzi($("#codicePrezzi").value);
+    if (errore) { esitoCodice = `<div class="meta neg">${esc(errore)}</div>`; return mostraMercato(); }
+    const fatti = [];
+    for (const { r, nuovo } of validi) {
+      if (Number(r.prezzo_rif) === nuovo) { fatti.push(`${esc(r.nome)}: già ${euro(nuovo)}`); continue; }
+      const e = await applicaRiferimento(r, nuovo, { builder: $("#mkBuilder").checked, da: "codice", nota: "Da codice prezzi incollato" });
+      if (e) scartati.push(`${r.nome}: errore ${e.message}`); else fatti.push(`${esc(r.nome)}: ${euro(r.prezzo_rif)} → <b>${euro(nuovo)}</b>`);
+    }
+    esitoCodice = `<div class="meta" style="margin-top:8px">${fatti.length ? `✅ Aggiornati:<br>${fatti.join("<br>")}` : "Nessun prezzo aggiornato."}
+      ${scartati.length ? `<div class="neg" style="margin-top:6px">⚠️ Scartati:<br>${scartati.map(esc).join("<br>")}</div>` : ""}</div>`;
+    await ricaricaPrezzi();
+  };
+  el.querySelectorAll("[data-indietro]").forEach((b) => b.onclick = async () => {
+    const a = analisi.find((x) => String(x.id) === b.dataset.indietro);
+    const r = ricerche.find((x) => x.id === a.ricerca_id);
+    const cambiato = Number(r.prezzo_rif) !== Number(a.rif_applicato);
+    if (!confirm(`${r.nome}: riportare il riferimento a ${euro(a.rif_attuale)}?${cambiato ? ` Attenzione: dopo questo cambio il riferimento è già stato modificato (ora ${euro(r.prezzo_rif)}).` : ""}`)) return;
+    const { error } = await db.from("ricerche").update({ prezzo_rif: a.rif_attuale }).eq("id", r.id);
+    if (error) return alert("Errore: " + error.message);
+    if (a.valore_builder_prima != null && r.modello_id) await db.from("modelli").update({ valore_usato: a.valore_builder_prima }).eq("id", r.modello_id);
+    await db.from("analisi_prezzi").update({ stato: "annullata" }).eq("id", a.id);
+    await ricaricaPrezzi();
   });
   el.querySelectorAll("[data-scarta]").forEach((b) => b.onclick = async () => {
     await db.from("analisi_prezzi").update({ stato: "scartata" }).eq("id", b.dataset.scarta);
     mostraMercato();
   });
+}
+
+function registroPrezzi() {
+  const voci = analisi.filter((a) => a.stato === "applicata" || a.stato === "annullata").slice(0, 40);
+  const nome = (id) => ricerche.find((r) => r.id === id)?.nome ?? `ricerca ${id}`;
+  const CHI = { auto: "⚙️ automatico", francesco: "👤 tu", codice: "📋 codice" };
+  return `<h2 class="sez">🧾 Registro dei cambi di riferimento</h2>
+    ${!voci.length ? `<div class="card vuoto">Nessun cambio ancora.</div>` : `<div style="overflow-x:auto"><table>
+      <tr><th>Quando</th><th>Componente</th><th>Da</th><th>A</th><th>Chi</th><th></th></tr>
+      ${voci.map((a) => `<tr class="${a.stato === "annullata" ? "pausa" : ""}">
+        <td>${quando(a.applicata_il ?? a.creata_il)}</td><td>${esc(nome(a.ricerca_id))}</td>
+        <td>${euro(a.rif_attuale)}</td><td><b>${euro(a.rif_applicato ?? a.rif_proposto)}</b></td>
+        <td>${CHI[a.applicata_da] ?? (a.origine === "server" ? CHI.auto : CHI.francesco)}</td>
+        <td>${a.stato === "applicata" ? `<button class="b" data-indietro="${a.id}">↺ Torna indietro</button>` : `<span class="meta">annullato</span>`}</td>
+      </tr>`).join("")}
+    </table></div>`}`;
+}
+
+// Dopo un cambio di riferimento: ricarica ricerche e catalogo (il database ha ricalcolato i massimi)
+async function ricaricaPrezzi() {
+  const [{ data: r }, { data: m }] = await Promise.all([
+    db.from("ricerche").select("*").order("categoria").order("nome"),
+    db.from("modelli").select("*").order("categoria").order("valore_usato", { ascending: false }),
+  ]);
+  if (r) ricerche = r;
+  if (m) modelli = m;
+  await Promise.all([mostraMercato(), mostraRicerche(), mostraBuilder()]);
 }
 
 // ------------------------------------------------------------ ricerche
