@@ -71,8 +71,14 @@ Deno.serve(async (req) => {
   }
 
   const { data: imp } = await db.from("impostazioni").select("push_attive, push_fonti, push_tipi, push_sconto_min").eq("id", 1).single();
-  const { data: spente } = await db.from("ricerche").select("id").eq("push_attivo", false);
-  const senzaPush = new Set((spente ?? []).map((r: { id: number }) => r.id));
+  const { data: ricerche } = await db.from("ricerche").select("id, push_attivo, prezzo_max");
+  const senzaPush = new Set((ricerche ?? []).filter((r: { push_attivo: boolean }) => r.push_attivo === false).map((r: { id: number }) => r.id));
+  const maxDi = new Map<number, number>((ricerche ?? []).map((r: { id: number; prezzo_max: number }) => [r.id, Number(r.prezzo_max)]));
+  // "Da trattare": annunci a prezzo fisso (non bundle) sopra il prezzo massimo della ricerca, salvati dalle ricerche
+  // su Subito/FB/Vinted. Francesco non li vuole nelle notifiche.
+  const daTrattare = (a: Record<string, unknown>) =>
+    !a.bundle && a.tipo !== "asta" && a.totale !== null && maxDi.has(Number(a.ricerca_id)) &&
+    Number(a.totale) > (maxDi.get(Number(a.ricerca_id)) ?? Infinity);
   const fonti: string[] = imp?.push_fonti ?? ["ebay", "subito", "facebook", "vinted"];
   const tipi: string[] = imp?.push_tipi ?? ["offerta", "bundle"];
   const scontoMin = Number(imp?.push_sconto_min ?? 0);
@@ -84,7 +90,7 @@ Deno.serve(async (req) => {
   const tutti = nuovi ?? [];
   const daAvvisare = tutti.filter((a: Record<string, unknown>) =>
     a.stato === "nuovo" && fonti.includes(String(a.fonte)) && tipi.includes(tipoDi(a)) &&
-    !senzaPush.has(Number(a.ricerca_id)) &&
+    !senzaPush.has(Number(a.ricerca_id)) && !daTrattare(a) &&
     (scontoMin <= 0 || (a.sconto_pct !== null && Number(a.sconto_pct) >= scontoMin))
   );
   let esito = { inviate: 0, errori: [] as string[] };
