@@ -1,0 +1,100 @@
+// Edge Function Supabase: notifiche push (Web Push) sul telefono di Francesco per le nuove offerte.
+// - da pg_cron ogni 5 minuti (header x-cron-secret): una sola notifica con tutte le offerte nuove non ancora notificate
+//   (compralo subito sotto il prezzo massimo e bundle con risparmio sicuro; aste e avvisi Subito senza prezzo no).
+//   Nessuna pausa notturna: Francesco usa il "non disturbare" del telefono.
+// - dal gestionale con { "prova": true } e l'utente loggato (in utenti_autorizzati): notifica di prova ai suoi dispositivi.
+// Le chiavi VAPID stanno in segreti_interni (vapid_privata / vapid_pubblica), leggibile solo lato server, mai nel repo.
+import { createClient } from "npm:@supabase/supabase-js@2";
+import webpush from "npm:web-push@3.6.7";
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const risposta = (corpo: unknown, status = 200) =>
+  new Response(JSON.stringify(corpo), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
+type Iscrizione = { id: number; endpoint: string; p256dh: string; auth: string };
+const euro = (n: unknown) => `${Math.round(Number(n))} €`;
+const corto = (t: string, n = 70) => (t.length > n ? t.slice(0, n - 1) + "…" : t);
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  const { data: segreti } = await db.from("segreti_interni").select("nome, valore").in("nome", ["cron", "vapid_privata", "vapid_pubblica"]);
+  const s = Object.fromEntries((segreti ?? []).map((x: { nome: string; valore: string }) => [x.nome, x.valore]));
+  const daCron = !!s.cron && req.headers.get("x-cron-secret") === s.cron;
+  let utenteId: string | null = null;
+  if (!daCron) {
+    const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer /, "");
+    const utente = jwt ? (await db.auth.getUser(jwt)).data.user : null;
+    if (!utente) return risposta({ errore: "non autorizzato" }, 401);
+    const { data: ok } = await db.from("utenti_autorizzati").select("user_id").eq("user_id", utente.id).maybeSingle();
+    if (!ok) return risposta({ errore: "utente non autorizzato" }, 403);
+    utenteId = utente.id;
+  }
+  if (!s.vapid_privata || !s.vapid_pubblica) return risposta({ errore: "chiavi VAPID mancanti" }, 500);
+  webpush.setVapidDetails("https://ffsgamingpcs-beep.github.io", s.vapid_pubblica, s.vapid_privata);
+
+  const corpo = await req.json().catch(() => ({}));
+  const prova = !!corpo?.prova;
+  if (prova && !utenteId && !daCron) return risposta({ errore: "non autorizzato" }, 401);
+
+  let q = db.from("push_iscrizioni").select("id, endpoint, p256dh, auth");
+  if (prova && utenteId) q = q.eq("user_id", utenteId);
+  const { data: iscrizioni } = await q;
+
+  const invia = async (msg: { title: string; body: string; url: string; tag: string }) => {
+    let inviate = 0;
+    const errori: string[] = [];
+    for (const i of (iscrizioni ?? []) as Iscrizione[]) {
+      try {
+        await webpush.sendNotification({ endpoint: i.endpoint, keys: { p256dh: i.p256dh, auth: i.auth } }, JSON.stringify(msg), { TTL: 6 * 3600 });
+        inviate++;
+        await db.from("push_iscrizioni").update({ ultimo_invio: new Date().toISOString(), ultimo_errore: null }).eq("id", i.id);
+      } catch (e) {
+        const codice = (e as { statusCode?: number }).statusCode;
+        // dispositivo disiscritto o permesso revocato: l'iscrizione non vale più
+        if (codice === 404 || codice === 410) await db.from("push_iscrizioni").delete().eq("id", i.id);
+        else await db.from("push_iscrizioni").update({ ultimo_errore: String(e).slice(0, 300) }).eq("id", i.id);
+        errori.push(`${codice ?? ""} ${String(e).slice(0, 120)}`);
+      }
+    }
+    return { inviate, errori };
+  };
+
+  if (prova) {
+    const esito = await invia({ title: "Gestionale PC", body: "Notifica di prova: le notifiche funzionano su questo dispositivo.", url: "./", tag: "prova" });
+    return risposta({ dispositivi: (iscrizioni ?? []).length, ...esito });
+  }
+
+  const { data: imp } = await db.from("impostazioni").select("push_attive").eq("id", 1).single();
+  const { data: nuovi } = await db.from("annunci")
+    .select("id_esterno, fonte, titolo, totale, sconto_pct, tipo, bundle, bundle_affidabile, stato, ricerca_id")
+    .eq("notificato", false).order("sconto_pct", { ascending: false, nullsFirst: false }).limit(500);
+  const tutti = nuovi ?? [];
+  const daAvvisare = tutti.filter((a: Record<string, unknown>) =>
+    a.stato === "nuovo" && a.totale !== null && a.tipo !== "asta" && (!a.bundle || a.bundle_affidabile)
+  );
+  let esito = { inviate: 0, errori: [] as string[] };
+  if (imp?.push_attive !== false && daAvvisare.length && (iscrizioni ?? []).length) {
+    const primo = daAvvisare[0] as Record<string, unknown>;
+    const sconto = primo.sconto_pct !== null ? ` (-${Math.round(Number(primo.sconto_pct))}%)` : "";
+    const altri = daAvvisare.length - 1;
+    esito = await invia({
+      title: daAvvisare.length === 1 ? (primo.bundle ? "Nuovo bundle conveniente" : "Nuova offerta") : `${daAvvisare.length} nuove offerte`,
+      body: `${corto(String(primo.titolo))}: ${euro(primo.totale)}${sconto}` + (altri ? ` e altre ${altri}` : ""),
+      url: "./#offerte",
+      tag: "offerte",
+    });
+  }
+  // tutto ciò che è stato guardato è segnato, anche se non meritava una notifica (aste, avvisi senza prezzo...)
+  for (const fonte of [...new Set(tutti.map((a: { fonte: string }) => a.fonte))]) {
+    const ids = tutti.filter((a: { fonte: string }) => a.fonte === fonte).map((a: { id_esterno: string }) => a.id_esterno);
+    for (let i = 0; i < ids.length; i += 100) {
+      await db.from("annunci").update({ notificato: true }).eq("fonte", fonte).in("id_esterno", ids.slice(i, i + 100));
+    }
+  }
+  return risposta({ guardati: tutti.length, in_notifica: daAvvisare.length, dispositivi: (iscrizioni ?? []).length, ...esito });
+});
