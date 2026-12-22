@@ -81,10 +81,10 @@ async function aggiornaAste(
 ) {
   const adesso = new Date().toISOString();
   const traUnOra = new Date(Date.now() + 3600_000).toISOString();
-  // aste finite e mai guardate: via dalla lista (quelle segnate interessante/comprato restano)
-  await db.from("annunci").delete().eq("fonte", "ebay").eq("tipo", "asta").eq("stato", "nuovo").lt("scade_il", adesso);
-  let q = db.from("annunci").select("id_esterno, ricerca_id, stato")
-    .eq("fonte", "ebay").eq("tipo", "asta").in("stato", soloSalvate ? ["interessante"] : ["nuovo", "interessante"]);
+  // aste finite e mai guardate: via dalla lista (quelle segnate interessante/comprato o contattate restano)
+  await db.from("annunci").delete().eq("fonte", "ebay").eq("tipo", "asta").eq("stato", "nuovo").is("contattato_il", null).lt("scade_il", adesso);
+  let q = db.from("annunci").select("id_esterno, ricerca_id, stato, contattato_il").eq("fonte", "ebay").eq("tipo", "asta");
+  q = soloSalvate ? q.or("stato.eq.interessante,and(stato.eq.nuovo,contattato_il.not.is.null)") : q.in("stato", ["nuovo", "interessante"]);
   q = tutte ? q.or(`scade_il.is.null,scade_il.gte.${adesso}`) : q.gte("scade_il", adesso).lte("scade_il", traUnOra);
   const { data: aperte } = await q;
   const perId = new Map(ricerche.map((r) => [r.id, r]));
@@ -92,18 +92,20 @@ async function aggiornaAste(
   // servono per gli avvisi di scadenza
   const perIdTutte = new Map(tutteRicerche.map((r) => [r.id, r]));
   for (const salvata of aperte ?? []) {
-    const r = perId.get(salvata.ricerca_id) ?? (salvata.stato === "interessante" ? perIdTutte.get(salvata.ricerca_id) : undefined);
+    // contattata dal gestionale (contattato_il) = come interessante: mai cancellata in automatico
+    const protetta = salvata.stato === "interessante" || salvata.contattato_il != null;
+    const r = perId.get(salvata.ricerca_id) ?? (protetta ? perIdTutte.get(salvata.ricerca_id) : undefined);
     if (!r) continue;
     const res = await fetch(`https://api.ebay.com/buy/browse/v1/item/${encodeURIComponent(salvata.id_esterno)}`, { headers: intestazioni(token) });
     if (res.status === 404) {
       // inserzione chiusa o rimossa
-      if (salvata.stato === "nuovo") await db.from("annunci").delete().eq("fonte", "ebay").eq("id_esterno", salvata.id_esterno);
+      if (!protetta) await db.from("annunci").delete().eq("fonte", "ebay").eq("id_esterno", salvata.id_esterno);
       continue;
     }
     if (!res.ok) { errori.push(`aggiorna asta: ${res.status}`); continue; }
     const it = await res.json();
     const a = daEbay(it);
-    if ((perRicambi(it) || !valuta(a, r, imp)) && salvata.stato === "nuovo") {
+    if ((perRicambi(it) || !valuta(a, r, imp)) && !protetta) {
       // l'offerta ha superato il tuo prezzo massimo
       await db.from("annunci").delete().eq("fonte", "ebay").eq("id_esterno", salvata.id_esterno);
       continue;
@@ -177,7 +179,7 @@ async function togliDuplicati(db: any, candidati: Candidato[]): Promise<Record<s
 
   const da = new Date(Date.now() - 90 * 86400_000).toISOString();
   const { data: salvati } = await db.from("annunci")
-    .select("id_esterno, titolo, luogo, tipo, ricerca_id, bundle, totale, stato")
+    .select("id_esterno, titolo, luogo, tipo, ricerca_id, bundle, totale, stato, contattato_il")
     .eq("fonte", "ebay").in("stato", ["nuovo", "interessante", "comprato"]).gte("trovato_il", da);
   const chiave = (r: Record<string, unknown>) =>
     `${chiaveTitolo(String(r.titolo))}|${r.luogo}|${r.tipo}|${r.bundle ? "bundle" : r.ricerca_id}`;
@@ -195,10 +197,11 @@ async function togliDuplicati(db: any, candidati: Candidato[]): Promise<Record<s
       return Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 0.15 * Math.max(a, b);
     });
     if (!simili.length) { tenute.push(r); continue; }
-    if (simili.some((s) => s.stato !== "nuovo" || tot(s) <= tot(r))) continue; // c'è già, uguale o più conveniente
+    // c'è già, uguale o più conveniente; o il vecchio è guardato/contattato e non si tocca
+    if (simili.some((s) => s.stato !== "nuovo" || s.contattato_il != null || tot(s) <= tot(r))) continue;
     // il ripubblicato costa meno: si tiene il nuovo e si scarta il vecchio (solo se mai guardato)
     for (const s of simili) {
-      await db.from("annunci").update({ stato: "scartato" }).eq("fonte", "ebay").eq("id_esterno", s.id_esterno).eq("stato", "nuovo");
+      await db.from("annunci").update({ stato: "scartato" }).eq("fonte", "ebay").eq("id_esterno", s.id_esterno).eq("stato", "nuovo").is("contattato_il", null);
     }
     tenute.push(r);
   }

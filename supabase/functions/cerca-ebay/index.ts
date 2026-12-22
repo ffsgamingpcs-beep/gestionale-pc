@@ -2,7 +2,7 @@
 // (pagina Cerca su Subito, FB, Vinted). Legge più pagine dell'usato a prezzo fisso con l'API ufficiale (niente browser),
 // applica gli stessi filtri del giro ogni 10 minuti (corrisponde, ricambi, varianti, bundle), salva i nuovi
 // (sopra prezzo_max = "Da trattare"), aggiorna il prezzo dei salvati in stato 'nuovo' e scarta quelli non più disponibili.
-// Interessante e comprato non si toccano. Accesso: utente loggato presente in utenti_autorizzati (o codice del cron).
+// Interessante, comprato e contattati (contattato_il) non si scartano. Accesso: utente loggato presente in utenti_autorizzati (o codice del cron).
 // Corpo: { ricerca_id, min?, max?, parole?: string[], escludi?: string[] }
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
@@ -162,12 +162,12 @@ Deno.serve(async (req) => {
 
   // annunci già salvati di questa ricerca, a prezzo fisso e mai guardati: si aggiornano o si scartano
   const { data: salvati } = await db.from("annunci")
-    .select("id_esterno, prezzo, spedizione, totale")
+    .select("id_esterno, prezzo, spedizione, totale, contattato_il")
     .eq("fonte", "ebay").eq("ricerca_id", ricercaId).eq("stato", "nuovo").eq("bundle", false).neq("tipo", "asta");
   const giaSalvati = new Set((salvati ?? []).map((s: { id_esterno: string }) => s.id_esterno));
   let aggiornati = 0, nonDisponibili = 0, verifiche = 0;
   const sconto = (t: number) => (rif > 0 ? Math.round((1 - t / rif) * 1000) / 10 : 0);
-  for (const s of (salvati ?? []) as { id_esterno: string; totale: number }[]) {
+  for (const s of (salvati ?? []) as { id_esterno: string; totale: number; contattato_il: string | null }[]) {
     const trovato = perId.get(s.id_esterno);
     if (trovato) {
       if (Number(trovato.totale) !== Number(s.totale)) {
@@ -177,7 +177,8 @@ Deno.serve(async (req) => {
       }
       continue;
     }
-    if (visti.has(s.id_esterno) || verifiche >= MAX_VERIFICHE) continue; // visto ma fuori filtro, o tetto raggiunto
+    // visto ma fuori filtro, tetto raggiunto, o venditore già contattato (non si scarta mai in automatico)
+    if (visti.has(s.id_esterno) || verifiche >= MAX_VERIFICHE || s.contattato_il != null) continue;
     verifiche++;
     chiamate++;
     const res = await fetch(`https://api.ebay.com/buy/browse/v1/item/${encodeURIComponent(s.id_esterno)}`, { headers: intestazioni(token) });
