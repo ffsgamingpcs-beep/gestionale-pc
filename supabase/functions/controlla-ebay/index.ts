@@ -22,23 +22,64 @@ async function tokenEbay(): Promise<string> {
   return (await r.json()).access_token;
 }
 
-async function cercaEbay(token: string, r: Ricerca, imp: Impostazioni) {
-  const opzioni = imp.includi_aste ? "FIXED_PRICE|BEST_OFFER|AUCTION" : "FIXED_PRICE|BEST_OFFER";
+const intestazioni = (token: string) => ({
+  Authorization: `Bearer ${token}`,
+  "X-EBAY-C-MARKETPLACE-ID": "EBAY_IT",
+  "X-EBAY-C-ENDUSERCTX": "contextualLocation=country=IT",
+});
+
+/** aste=false: compralo subito e proposta d'acquisto, dai più nuovi.
+ *  aste=true: solo aste, da quella che finisce prima (giro separato, così non si rubano i 50 posti). */
+async function cercaEbay(token: string, r: Ricerca, aste: boolean) {
   const filtri = [
     `price:[..${r.prezzo_max}]`, "priceCurrency:EUR", "conditions:{USED}",
-    `buyingOptions:{${opzioni}}`, "deliveryCountry:IT",
+    `buyingOptions:{${aste ? "AUCTION" : "FIXED_PRICE|BEST_OFFER"}}`, "deliveryCountry:IT",
   ];
   const url = new URL(EBAY_SEARCH_URL);
-  url.search = new URLSearchParams({ q: r.query, filter: filtri.join(","), sort: "newlyListed", limit: "50" }).toString();
-  const res = await fetch(url, {
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "X-EBAY-C-MARKETPLACE-ID": "EBAY_IT",
-      "X-EBAY-C-ENDUSERCTX": "contextualLocation=country=IT",
-    },
-  });
-  if (!res.ok) throw new Error(`ricerca '${r.nome}': ${res.status}`);
+  url.search = new URLSearchParams({
+    q: r.query, filter: filtri.join(","), sort: aste ? "endingSoonest" : "newlyListed", limit: "50",
+  }).toString();
+  const res = await fetch(url, { headers: intestazioni(token) });
+  if (!res.ok) throw new Error(`ricerca '${r.nome}'${aste ? " (aste)" : ""}: ${res.status}`);
   return ((await res.json()).itemSummaries ?? []).map(daEbay);
+}
+
+/** Rilegge da eBay le aste già salvate e ancora aperte: offerta attuale, numero di offerte, scadenza.
+ *  tutte=false: solo quelle che finiscono entro un'ora (per stare nel limite giornaliero di chiamate eBay). */
+// deno-lint-ignore no-explicit-any
+async function aggiornaAste(db: any, token: string, ricerche: Ricerca[], imp: Impostazioni, tutte: boolean, errori: string[]) {
+  const adesso = new Date().toISOString();
+  const traUnOra = new Date(Date.now() + 3600_000).toISOString();
+  // aste finite e mai guardate: via dalla lista (quelle segnate interessante/comprato restano)
+  await db.from("annunci").delete().eq("fonte", "ebay").eq("tipo", "asta").eq("stato", "nuovo").lt("scade_il", adesso);
+  let q = db.from("annunci").select("id_esterno, ricerca_id, stato")
+    .eq("fonte", "ebay").eq("tipo", "asta").in("stato", ["nuovo", "interessante"]);
+  q = tutte ? q.or(`scade_il.is.null,scade_il.gte.${adesso}`) : q.gte("scade_il", adesso).lte("scade_il", traUnOra);
+  const { data: aperte } = await q;
+  const perId = new Map(ricerche.map((r) => [r.id, r]));
+  for (const salvata of aperte ?? []) {
+    const r = perId.get(salvata.ricerca_id);
+    if (!r) continue;
+    const res = await fetch(`https://api.ebay.com/buy/browse/v1/item/${encodeURIComponent(salvata.id_esterno)}`, { headers: intestazioni(token) });
+    if (res.status === 404) {
+      // inserzione chiusa o rimossa
+      if (salvata.stato === "nuovo") await db.from("annunci").delete().eq("fonte", "ebay").eq("id_esterno", salvata.id_esterno);
+      continue;
+    }
+    if (!res.ok) { errori.push(`aggiorna asta: ${res.status}`); continue; }
+    const a = daEbay(await res.json());
+    if (!valuta(a, r, imp) && salvata.stato === "nuovo") {
+      // l'offerta ha superato il tuo prezzo massimo
+      await db.from("annunci").delete().eq("fonte", "ebay").eq("id_esterno", salvata.id_esterno);
+      continue;
+    }
+    const totale = a.prezzo + (a.spedizione ?? 0);
+    const sconto = Number(r.prezzo_rif) > 0 ? Math.round((1 - totale / Number(r.prezzo_rif)) * 1000) / 10 : 0;
+    await db.from("annunci").update({
+      prezzo: a.prezzo, spedizione: a.spedizione, totale: Math.round(totale * 100) / 100, sconto_pct: sconto,
+      num_offerte: a.num_offerte, scade_il: a.scade_il ?? undefined,
+    }).eq("fonte", "ebay").eq("id_esterno", salvata.id_esterno);
+  }
 }
 
 Deno.serve(async (req) => {
@@ -61,10 +102,16 @@ Deno.serve(async (req) => {
   }
   let nuovi = 0;
   const errori: string[] = [];
-  for (const r of ricerche as Ricerca[]) {
+  // eBay concede circa 5000 chiamate al giorno: le aste si cercano e si rileggono tutte una volta l'ora
+  // (o quando lo chiedi con ?aste=1), quelle che finiscono entro un'ora a ogni giro
+  const giroAste = new Date().getUTCMinutes() < 10 || new URL(req.url).searchParams.get("aste") === "1";
+  const includiAste = (imp as Impostazioni).includi_aste;
+  const giri = includiAste && giroAste ? [false, true] : [false];
+  if (includiAste) await aggiornaAste(db, token, ricerche as Ricerca[], imp as Impostazioni, giroAste, errori);
+  for (const r of ricerche as Ricerca[]) for (const aste of giri) {
     try {
       const righe = [];
-      for (const a of await cercaEbay(token, r, imp as Impostazioni)) {
+      for (const a of await cercaEbay(token, r, aste)) {
         // eBay cerca in modo largo (es. "3080" in un giocattolo): il titolo deve contenere tutte le parole della ricerca
         if (!corrisponde(a.titolo, r.query)) continue;
         const v = valuta(a, r, imp as Impostazioni);
