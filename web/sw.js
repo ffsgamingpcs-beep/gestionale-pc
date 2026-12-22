@@ -1,7 +1,7 @@
 // Service worker: rende il gestionale installabile e lo apre anche con rete assente o lenta.
 // Strategia: prima la rete (così vedi sempre l'ultima versione), la copia salvata solo se la rete non risponde.
 // I dati (Supabase) non passano di qui: arrivano sempre dal cloud.
-const CACHE = "gestionale-v2";
+const CACHE = "gestionale-v3";
 const FILE = ["./", "./index.html", "./manifest.webmanifest", "./icona-192.png", "./icona-512.png"];
 
 self.addEventListener("install", (e) => {
