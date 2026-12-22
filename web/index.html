@@ -1592,9 +1592,10 @@ async function mostraRicerche() {
   document.querySelectorAll("#tab-ricerche [data-push-tutti]").forEach((b) => b.onclick = () => salvaPushRic(ricerche.map((r) => r.id), b.dataset.pushTutti === "1"));
   $("#pushIscrivi").onclick = async (e) => {
     e.target.disabled = true;
-    $("#pushEsito").textContent = "Attivazione in corso…";
-    try { $("#pushEsito").textContent = await iscriviPush(); }
-    catch (err) { $("#pushEsito").textContent = "Non riuscito: " + err.message; }
+    let dove = "";
+    const passo = (t) => { dove = t; $("#pushEsito").textContent = "Attivazione in corso… passaggio " + t; };
+    try { $("#pushEsito").textContent = await iscriviPush(passo); }
+    catch (err) { $("#pushEsito").textContent = `❌ Non riuscito al passaggio ${dove}: ${err.message || err}`; }
     e.target.disabled = false;
   };
   $("#pushProva").onclick = async (e) => {
@@ -1617,21 +1618,46 @@ function base64UrlInByte(b64) {
   const s = (b64 + "=".repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/");
   return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 }
-async function iscriviPush() {
+// Ogni passaggio scrive dove si trova: se si ferma, sul telefono si legge il punto esatto e l'errore
+const entro = (ms, promessa, cosa) => Promise.race([promessa, new Promise((_, no) => setTimeout(() => no(new Error(cosa + ": nessuna risposta dopo " + ms / 1000 + " secondi")), ms))]);
+async function attivoPronto(reg) {
+  if (reg.active) return reg;
+  const sw = reg.installing || reg.waiting;
+  if (!sw) return navigator.serviceWorker.ready;
+  await new Promise((ok, no) => sw.addEventListener("statechange", () => {
+    if (sw.state === "activated") ok();
+    if (sw.state === "redundant") no(new Error("installazione del service worker fallita"));
+  }));
+  return reg;
+}
+async function iscriviPush(passo = () => {}) {
+  passo("1/6 controllo del browser");
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) throw new Error("questo browser non supporta le notifiche push (sul telefono usa Chrome)");
   if (location.protocol !== "https:") throw new Error("apri il gestionale dall'indirizzo online, non dal file scaricato");
+  passo("2/6 permesso notifiche");
   if (Notification.permission === "denied") throw new Error("le notifiche sono bloccate: riattivale dal lucchetto accanto all'indirizzo");
   if ((await Notification.requestPermission()) !== "granted") throw new Error("permesso non concesso");
-  const reg = await navigator.serviceWorker.register("sw.js");
-  await navigator.serviceWorker.ready;
-  const sub = (await reg.pushManager.getSubscription())
-    ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64UrlInByte(VAPID_PUBBLICA) });
+  passo("3/6 avvio del service worker");
+  const reg = await entro(20000, navigator.serviceWorker.register("sw.js").then(attivoPronto), "service worker");
+  passo("4/6 iscrizione al servizio push di Chrome");
+  const chiave = base64UrlInByte(VAPID_PUBBLICA);
+  let sub = await reg.pushManager.getSubscription();
+  if (sub && sub.options?.applicationServerKey && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))) !== btoa(String.fromCharCode(...chiave))) {
+    await sub.unsubscribe(); sub = null;
+  }
+  if (!sub) {
+    try { sub = await entro(30000, reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chiave }), "servizio push"); }
+    catch (err) { throw new Error(`${err.name ? err.name + " – " : ""}${err.message} (controlla che Chrome abbia le notifiche attive nelle impostazioni Android e che i servizi Google Play siano aggiornati)`); }
+  }
+  passo("5/6 controllo dell'accesso");
   const { keys } = sub.toJSON();
-  const { data: { user } } = await db.auth.getUser();
-  const { error } = await db.from("push_iscrizioni").upsert({
+  const { data: { user } } = await entro(15000, db.auth.getUser(), "accesso");
+  if (!user) throw new Error("non risulti connesso al gestionale: esci e rientra");
+  passo("6/6 salvataggio nel gestionale");
+  const { error } = await entro(15000, db.from("push_iscrizioni").upsert({
     user_id: user.id, endpoint: sub.endpoint, p256dh: keys.p256dh, auth: keys.auth, dispositivo: navigator.userAgent.slice(0, 120),
-  }, { onConflict: "endpoint" });
-  if (error) throw new Error(error.message);
+  }, { onConflict: "endpoint" }), "salvataggio");
+  if (error) throw new Error("salvataggio: " + error.message);
   return "✅ Notifiche attive su questo dispositivo. Prova con \"Invia notifica di prova\".";
 }
 
