@@ -222,6 +222,9 @@ async function mostraOfferte() {
   ]);
   const nomeRicerca = Object.fromEntries(ricerche.map((r) => [r.id, r.nome]));
   const rif = Object.fromEntries(ricerche.map((r) => [r.id, Number(r.prezzo_rif)]));
+  // sopra il massimo consigliato per comprare: si può ancora trattare, proponendo il massimo
+  const maxDi = Object.fromEntries(ricerche.map((r) => [r.id, Number(r.prezzo_max)]));
+  const daTrattare = (a) => !a.bundle && !eAsta(a) && a.totale != null && maxDi[a.ricerca_id] > 0 && Number(a.totale) > maxDi[a.ricerca_id];
   // Convenienza = quanto sotto il riferimento, spedizione inclusa
   const sconto = (a) => a.sconto_pct != null ? Number(a.sconto_pct) : a.totale != null && rif[a.ricerca_id] ? (1 - a.totale / rif[a.ricerca_id]) * 100 : null;
   // Gli annunci eBay dei componenti spenti restano salvati ma non si vedono
@@ -308,6 +311,7 @@ async function mostraOfferte() {
               : `<div class="${risparmioBundle(a) >= 0 ? "sconto" : "meta neg"}" style="text-align:right">somma riferimenti ${euro(a.bundle_rif_somma)} · ${risparmioBundle(a) >= 0 ? "risparmi" : "costa di più di"} ${euro(Math.abs(risparmioBundle(a)))}</div>`)
             : sconto(a) == null ? "" : sconto(a) >= 0 ? `<div class="sconto" style="text-align:right">−${Math.round(sconto(a))}% sul riferimento · risparmi ${euro(rif[a.ricerca_id] - a.totale)}</div>`
               : `<div class="meta neg" style="text-align:right">+${Math.round(-sconto(a))}% sopra il riferimento</div>`}`}
+            ${daTrattare(a) ? `<div style="text-align:right"><span class="chip att">🤝 Da trattare · proponi ${euro(maxDi[a.ricerca_id])}</span></div>` : ""}
             ${eAsta(a) && a.scade_il ? `<div class="meta ${new Date(a.scade_il) - Date.now() < 36e5 ? "neg" : "att"}" style="text-align:right">⏱️ finisce tra ${quantoManca(a.scade_il)} (${quando(a.scade_il)})</div>` : ""}
           </div>
         </div>
@@ -982,6 +986,9 @@ function linkDaUsare(p) {
 
 // Quanti componenti al massimo in una sola richiesta a Claude (cambia qui se serve)
 const MAX_COMPONENTI_RICERCA = 3;
+// Prezzo massimo automatico per cercare = riferimento + percentuale (0 = il riferimento stesso). Sopra il massimo consigliato
+// per comprare (prezzo max della ricerca) gli annunci sono "da trattare".
+const maxRicerca = (r) => Math.round(Number(r.prezzo_rif) * (1 + Number(impostazioni.cerca_sopra_rif_pct ?? 0) / 100));
 
 function bloccoComponente(p, ricerca, numero) {
   const links = linkDaUsare(p);
@@ -992,6 +999,7 @@ function bloccoComponente(p, ricerca, numero) {
     `Parole da cercare: ${p.parole}`,
     `Escludi annunci che contengono: ${p.escludi || "nessuna parola"}`,
     `Prezzo: ${p.min ? "da " + p.min + " € " : ""}fino a ${p.max || "?"} € spedizione inclusa`,
+    ricerca?.prezzo_max ? `Massimo consigliato per comprare: ${ricerca.prezzo_max} €. Gli annunci tra ${ricerca.prezzo_max} € e il prezzo massimo sono "da trattare": salvali lo stesso e segnalali con il prezzo da proporre (${ricerca.prezzo_max} €).` : "",
     `Consegna: ${CONSEGNE[p.consegna]}${p.consegna !== "spedizione" ? ` (ritiro in zona: ${ZONE[p.zona]})` : ""}`,
     p.note ? `Altre indicazioni: ${p.note}` : "",
   ].filter((r) => r !== "");
@@ -1013,7 +1021,7 @@ function richiestaPerClaude(voci) {
 }
 
 function mostraCerca() {
-  const salvati = JSON.parse(localStorage.getItem("cercaSubito2") || "{}");
+  const salvati = JSON.parse(localStorage.getItem("cercaSubito3") || "{}");
   const el = $("#tab-cerca");
   el.innerHTML = `
     <div class="card">
@@ -1038,6 +1046,7 @@ function mostraCerca() {
       <div class="filtri">
         <label>Prezzo min €<br><input id="csMin" type="number" style="width:100px"></label>
         <label>Prezzo max €<br><input id="csMax" type="number" style="width:100px"></label>
+        <label>Max automatico = riferimento +<br><input id="csSopraRif" type="number" min="-50" max="100" value="${impostazioni.cerca_sopra_rif_pct ?? 0}" style="width:70px"> %</label>
         <label>Consegna<br><select id="csConsegna">${Object.entries(CONSEGNE).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
         <label>Zona per il ritiro<br><select id="csZona">${Object.entries(ZONE).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></label>
         <label>Ordina per<br><select id="csOrdine"><option value="priceasc">Prezzo più basso</option><option value="datedesc">Più recenti</option></select></label>
@@ -1090,14 +1099,14 @@ function mostraCerca() {
     $("#csApri").innerHTML = linkDaUsare(p).map(([url, nome, sito]) =>
       `<a class="b" style="text-decoration:none;display:inline-block;margin:0 6px 6px 0" target="_blank" rel="noopener" href="${esc(url)}">↗️ ${sito}${nome ? ": " + esc(nome) : ""}</a>`).join("");
     const sel = $("#csRicerca").value;
-    if (sel) { salvati[sel] = leggi(); localStorage.setItem("cercaSubito2", JSON.stringify(salvati)); }
+    if (sel) { salvati[sel] = leggi(); localStorage.setItem("cercaSubito3", JSON.stringify(salvati)); }
   };
   const compila = () => {
     const r = ricercaScelta();
     const p = (r && salvati[r.id]) || {
       parole: r ? alternative(r.query).join(" | ") : "",
       escludi: r ? (r.escludi ?? []).join(", ") : "",
-      min: "", max: r ? r.prezzo_max : "", zona: "veneto/verona", ordine: "priceasc", consegna: "tutti", note: "",
+      min: "", max: r ? maxRicerca(r) : "", zona: "veneto/verona", ordine: "priceasc", consegna: "tutti", note: "",
     };
     $("#csParole").value = p.parole; $("#csEscludi").value = p.escludi; $("#csMin").value = p.min; $("#csMax").value = p.max;
     $("#csZona").value = p.zona; $("#csOrdine").value = p.ordine; $("#csConsegna").value = p.consegna ?? "tutti"; $("#csNote").value = p.note;
@@ -1105,6 +1114,18 @@ function mostraCerca() {
     aggiorna();
   };
   $("#csRicerca").onchange = compila;
+  $("#csSopraRif").onchange = async (e) => {
+    const v = Number(e.target.value);
+    if (!(v >= -50 && v <= 100)) return alert("Scrivi una percentuale tra -50 e 100.");
+    const r = ricercaScelta();
+    const eraAutomatico = r && Number($("#csMax").value) === maxRicerca(r);
+    const { error } = await db.from("impostazioni").update({ cerca_sopra_rif_pct: v }).eq("id", 1);
+    if (error) return alert("Errore: " + error.message);
+    impostazioni.cerca_sopra_rif_pct = v;
+    // il componente aperto si ricalcola solo se il prezzo max non l'avevi cambiato a mano
+    if (eraAutomatico) $("#csMax").value = maxRicerca(r);
+    aggiorna();
+  };
   $("#csAggiungi").onclick = () => {
     const p = leggi(), r = ricercaScelta();
     if (!p.parole.trim()) return alert("Scrivi cosa cercare.");
@@ -1113,7 +1134,7 @@ function mostraCerca() {
     if (r && lista.some((v) => v.ricercaId === r.id)) return alert(`${r.nome} è già nella lista.`);
     lista.push({ ricercaId: r?.id ?? null, p }); salvaLista(); disegnaLista(); aggiorna();
   };
-  el.querySelectorAll("input, select:not(#csRicerca)").forEach((x) => (x.oninput = x.onchange = aggiorna));
+  el.querySelectorAll("input:not(#csSopraRif), select:not(#csRicerca)").forEach((x) => (x.oninput = x.onchange = aggiorna));
   $("#csClaude").onclick = async () => {
     if (!lista.length && !$("#csParole").value.trim()) return alert("Scrivi cosa cercare.");
     if (!lista.length && !$("#csSubito").checked && !$("#csFacebook").checked && !$("#csVinted").checked) return alert("Scegli almeno un sito.");
