@@ -1048,7 +1048,7 @@ function bloccoComponente(p, ricerca, numero) {
 }
 
 // voci = [{ p, ricerca }]: uno o più componenti, ognuno con i suoi link e parametri
-function richiestaPerClaude(voci) {
+function richiestaPerClaude(voci, idStorico) {
   voci = voci.filter((v) => sitiClaude(v.p).length);
   const siti = [...new Set(voci.flatMap((v) => sitiClaude(v.p)))];
   const piu = voci.length > 1;
@@ -1060,6 +1060,7 @@ function richiestaPerClaude(voci) {
     `Per ogni componente apri i suoi link con il browser, uno alla volta, guarda gli annunci della prima pagina e scarta quelli che non sono proprio il componente cercato (portatili, pezzi rotti, ricambi, PC interi, modelli diversi). ` +
     `Salva gli annunci validi nel gestionale (tabella annunci, fonte subito, facebook o vinted, tipo "ricerca Claude", con il numero di ricerca di quel componente) e dimmi i 3 migliori${piu ? " per ogni componente" : ""} con il link. ` +
     `Su Facebook e Vinted non accedere all'account (chiudi gli inviti a iscriverti), apri solo la prima pagina; su Facebook controlla nell'annuncio se c'è la spedizione, su Vinted conta spedizione e protezione acquisti nel totale. Non contattare venditori e non comprare niente.`,
+    idStorico ? `Storico n. ${idStorico}: alla fine aggiorna la riga ${idStorico} della tabella storico_ricerche con stato "completata", trovati (annunci validi visti), nuovi (annunci salvati), completata_il = now() e una nota breve.` : "",
   ].filter((r, i, a) => r !== "" || (i > 0 && a[i - 1] !== "")).join("\n");
 }
 
@@ -1120,7 +1121,8 @@ function mostraCerca() {
         </div>
       </div>
       <details style="margin-top:10px"><summary class="meta">Vedi la richiesta che verrà copiata</summary><pre id="csAnteprima" style="white-space:pre-wrap;font-size:12px"></pre></details>
-    </div>`;
+    </div>
+    <div class="card" id="csStorico"><h2 class="sez" style="margin-top:0">🕘 Storico ricerche</h2><p class="meta">Caricamento…</p></div>`;
 
   const leggi = () => ({
     parole: $("#csParole").value, escludi: $("#csEscludi").value, min: $("#csMin").value, max: $("#csMax").value,
@@ -1190,7 +1192,8 @@ function mostraCerca() {
   $("#csClaude").onclick = async () => {
     if (!lista.length && !$("#csParole").value.trim()) return alert("Scrivi cosa cercare.");
     if (!vociDaChiedere().some((v) => sitiClaude(v.p).length)) return alert(lista.length || $("#csEbay").checked ? "Hai scelto solo eBay: usa \"Cerca su eBay ora\", non serve Claude." : "Scegli almeno un sito.");
-    const testo = richiestaPerClaude(vociDaChiedere());
+    const storico = await salvaStorico("claude", vociDaChiedere().filter((v) => sitiClaude(v.p).length));
+    const testo = richiestaPerClaude(vociDaChiedere(), storico?.id);
     try {
       await navigator.clipboard.writeText(testo);
       $("#csEsito").textContent = "Richiesta copiata: incollala nella chat del progetto che si sta aprendo.";
@@ -1206,22 +1209,78 @@ function mostraCerca() {
     const voci = vociDaChiedere();
     if (voci.some((v) => !v.ricerca)) return alert("Su eBay si cerca solo per un componente del gestionale: sceglilo dal menu.");
     e.target.disabled = true;
-    const righe = [];
+    const righe = [], esiti = [];
+    const storico = await salvaStorico("ebay", voci);
     for (const [i, { p, ricerca }] of voci.entries()) {
       $("#csEsito").textContent = `eBay: ricerca in corso per ${ricerca.nome} (${i + 1} di ${voci.length}), può durare fino a un minuto…`;
       const { data, error } = await db.functions.invoke("cerca-ebay", { method: "POST", body: {
         ricerca_id: ricerca.id, min: Number(p.min) || null, max: Number(p.max) || null,
         parole: paroleDivise(p), escludi: p.escludi.split(",").map((x) => x.trim()).filter(Boolean),
       } });
+      esiti.push({ ricerca_id: ricerca.id, nome: ricerca.nome, ...(error ? { errore: error.message } : data) });
       righe.push(error ? `${ricerca.nome}: errore (${error.message})`
         : `${ricerca.nome}${data?.max ? ` (${data.min ?? 0}-${data.max} €)` : ""}: ${data?.trovati ?? 0} trovati, ${data?.nuovi ?? 0} nuovi, ${data?.aggiornati ?? 0} prezzi aggiornati, ${data?.non_disponibili ?? 0} non più disponibili${data?.errori?.length ? ` (problemi: ${[].concat(data.errori).join(", ")})` : ""}`);
     }
     $("#csEsito").textContent = "eBay ✓ " + righe.join(" · ") + ". I nuovi sono in Offerte.";
     e.target.disabled = false;
+    if (storico) await db.from("storico_ricerche").update({
+      stato: esiti.every((x) => x.errore) ? "errore" : "completata", completata_il: new Date().toISOString(), esito: esiti,
+      trovati: esiti.reduce((t, x) => t + (x.trovati ?? 0), 0), nuovi: esiti.reduce((t, x) => t + (x.nuovi ?? 0), 0),
+    }).eq("id", storico.id);
+    disegnaStorico();
     mostraOfferte();
   };
+  // ---- storico: salvato su Supabase, uguale su PC e telefono
+  async function salvaStorico(origine, voci) {
+    const { data, error } = await db.from("storico_ricerche").insert({
+      origine, voci: voci.map(({ p, ricerca }) => ({ ricerca_id: ricerca?.id ?? null, nome: ricerca?.nome ?? null, ...p, siti: origine === "ebay" ? "ebay" : sitiClaude(p).join(",") })),
+    }).select("id").single();
+    if (error) console.warn("storico non salvato:", error.message);
+    disegnaStorico();
+    return data;
+  }
+  async function disegnaStorico() {
+    const box = $("#csStorico");
+    if (!box) return;
+    const { data, error } = await db.from("storico_ricerche").select("*").order("creata_il", { ascending: false }).limit(30);
+    const righe = data ?? [];
+    const statoTesto = (x) => x.stato === "inviata" ? (x.origine === "claude" ? "⏳ inviata a Claude" : Date.now() - new Date(x.creata_il) < 5 * 6e4 ? "⏳ in corso" : "⚠️ interrotta (pagina chiusa?)")
+      : x.stato === "errore" ? "❌ errore" : `✅ ${x.trovati ?? "?"} trovati, ${x.nuovi ?? "?"} nuovi`;
+    box.innerHTML = `<h2 class="sez" style="margin-top:0">🕘 Storico ricerche</h2>
+      ${error ? `<div class="err">${esc(error.message)}</div>` : ""}
+      ${!righe.length ? `<p class="meta">Ancora nessuna ricerca. Compaiono qui quelle fatte con "Chiedi a Claude" e "Cerca su eBay ora".</p>` : `
+      <div style="overflow-x:auto"><table><thead><tr><th>Quando</th><th>Dove</th><th>Componenti</th><th>Esito</th><th></th></tr></thead><tbody>
+      ${righe.map((x) => `<tr>
+        <td>${quando(x.creata_il)}</td>
+        <td>${x.origine === "ebay" ? "🛒 eBay" : "🤖 " + esc([...new Set(x.voci.flatMap((v) => (v.siti ?? "").split(",").filter(Boolean)))].map((k) => NOMI_SITI[k] ?? k).join(", "))}</td>
+        <td>${x.voci.map((v) => `${esc(v.nome ?? v.parole)} <span class="meta">${v.min ? esc(v.min) + "–" : "fino a "}${esc(v.max || "?")} €</span>`).join("<br>")}</td>
+        <td>${statoTesto(x)}${x.note ? `<div class="meta">${esc(x.note)}</div>` : ""}</td>
+        <td style="white-space:nowrap"><button class="b" data-ripeti="${x.id}">↻ Ripeti</button> <button class="b" data-elimina-storico="${x.id}" title="Elimina">🗑</button></td>
+      </tr>`).join("")}
+      </tbody></table></div>`}`;
+    box.querySelectorAll("[data-ripeti]").forEach((b) => b.onclick = () => {
+      const x = righe.find((y) => y.id === Number(b.dataset.ripeti));
+      const base = { parole: "", escludi: "", min: "", max: "", zona: "veneto/verona", ordine: "priceasc", consegna: "tutti", note: "" };
+      const voci = x.voci.map((v) => { const { ricerca_id, nome, ...p } = v; return { ricercaId: ricerca_id, p: { ...base, ...p, ...(x.origine === "ebay" ? { siti: "ebay" } : {}) } }; });
+      if (voci.length === 1 && voci[0].ricercaId) {
+        lista = []; salvaLista(); disegnaLista();
+        $("#csRicerca").value = String(voci[0].ricercaId);
+        salvati[voci[0].ricercaId] = { ...voci[0].p, siti: x.origine === "ebay" ? "ebay" : voci[0].p.siti };
+        compila();
+      } else { lista = voci; salvaLista(); disegnaLista(); aggiorna(); }
+      $("#csEsito").textContent = `Ricerca del ${quando(x.creata_il)} caricata con gli stessi filtri: premi ${x.origine === "ebay" ? "\"Cerca su eBay ora\"" : "\"Chiedi a Claude\""}.`;
+      $("#tab-cerca").scrollIntoView({ behavior: "smooth" });
+    });
+    box.querySelectorAll("[data-elimina-storico]").forEach((b) => b.onclick = async () => {
+      if (!confirm("Eliminare questa ricerca dallo storico? Gli annunci trovati restano in Offerte.")) return;
+      const { error } = await db.from("storico_ricerche").delete().eq("id", Number(b.dataset.eliminaStorico));
+      if (error) return alert("Errore: " + error.message);
+      disegnaStorico();
+    });
+  }
   disegnaLista();
   compila();
+  disegnaStorico();
 }
 
 // ------------------------------------------------------------ ricerca di mercato
