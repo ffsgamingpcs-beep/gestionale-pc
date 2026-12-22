@@ -61,7 +61,8 @@ Deno.serve(async (req) => {
   if (!autorizzato) return new Response("non autorizzato", { status: 401 });
 
   const { data: imp } = await db.from("impostazioni").select("*").eq("id", 1).single();
-  const { data: ricerche } = await db.from("ricerche").select("*").eq("attiva", true);
+  // le ricerche messe in pausa nella pagina Ricerca di mercato (mercato_attivo = false) si saltano
+  const { data: ricerche } = await db.from("ricerche").select("*").eq("attiva", true).neq("mercato_attivo", false);
   let token: string;
   try {
     token = await tokenEbay();
