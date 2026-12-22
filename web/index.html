@@ -101,7 +101,7 @@
       <button data-tab="offerte" class="on">Offerte</button>
       <button data-tab="magazzino">Magazzino</button>
       <button data-tab="builder">Builder</button>
-      <button data-tab="cerca">Cerca su Subito</button>
+      <button data-tab="cerca">Cerca Subito/FB</button>
       <button data-tab="mercato">Ricerca di mercato</button>
       <button data-tab="ricerche">Ricerche</button>
     </nav>
@@ -270,7 +270,7 @@ async function mostraOfferte() {
       tutte: "Tutti i prodotti trovati, dal più recente (i bundle sono nella loro sezione).",
     }[vistaOfferte]}</p>
     ${error ? `<div class="card err">${esc(error.message)}</div>` : ""}
-    ${!lista.length ? `<div class="card vuoto">${vistaOfferte === "aste" ? "Nessuna asta in corso tra le offerte trovate." : `Nessun prodotto per ora. Usa la pagina "Cerca su Subito" e "Chiedi a Claude": i prodotti trovati compaiono qui.`}</div>` : ""}
+    ${!lista.length ? `<div class="card vuoto">${vistaOfferte === "aste" ? "Nessuna asta in corso tra le offerte trovate." : `Nessun prodotto per ora. Usa la pagina "Cerca Subito/FB" e "Chiedi a Claude": i prodotti trovati compaiono qui.`}</div>` : ""}
     ${lista.map((a) => `
       <div class="card stato-${a.stato}">
         <div class="riga">
@@ -928,21 +928,36 @@ function linkSubito(p, modo, parole = p.parole) {
   return percorso + "?" + q.toString();
 }
 
-// Un link per ogni alternativa e per ogni tipo di consegna: [url, etichetta]
+// Facebook Marketplace: ricerca intorno a Legnago (id posizione di Facebook). Il raggio fa da filtro per il ritiro;
+// Marketplace non ha un filtro affidabile per la spedizione dal link, lo controlla Claude aprendo l'annuncio.
+const FB_LEGNAGO = "109280522423848";
+function linkFacebook(p, parole) {
+  const q = new URLSearchParams({ query: parole.trim(), exact: "false", radius: p.consegna === "ritiro" ? "60" : "250" });
+  if (p.min) q.set("minPrice", p.min);
+  if (p.max) q.set("maxPrice", p.max);
+  if (p.ordine === "priceasc") q.set("sortBy", "price_ascend"); else q.set("sortBy", "creation_time_descend");
+  return `https://www.facebook.com/marketplace/${FB_LEGNAGO}/search/?` + q.toString();
+}
+const sitiScelti = (p) => (p.siti ?? "subito,facebook").split(",").filter(Boolean);
+
+// Un link per ogni alternativa e per ogni tipo di consegna: [url, etichetta, sito]
 function linkDaUsare(p) {
+  const siti = sitiScelti(p);
+  const alt = paroleDivise(p);
+  const fb = siti.includes("facebook") ? alt.map((parole) => [linkFacebook(p, parole), alt.length > 1 ? parole : "", "Facebook"]) : [];
+  if (!siti.includes("subito")) return fb;
   const modi = p.consegna === "tutti" ? [["ritiro", "ritiro a mano"], ["spedizione", "con spedizione"]]
     : [[p.consegna, p.consegna === "ritiro" ? "ritiro a mano" : "con spedizione"]];
-  const alt = paroleDivise(p);
-  return alt.flatMap((parole) => modi.map(([modo, nome]) =>
-    [linkSubito(p, modo, parole), [alt.length > 1 ? parole : "", modi.length > 1 ? nome : ""].filter(Boolean).join(", ")]));
+  return [...alt.flatMap((parole) => modi.map(([modo, nome]) =>
+    [linkSubito(p, modo, parole), [alt.length > 1 ? parole : "", modi.length > 1 ? nome : ""].filter(Boolean).join(", "), "Subito"])), ...fb];
 }
 
 function richiestaPerClaude(p, ricerca) {
   const links = linkDaUsare(p);
   return [
-    `Ricerca Subito per il gestionale`,
+    `Ricerca annunci per il gestionale (${sitiScelti(p).map((x) => x === "facebook" ? "Facebook Marketplace" : "Subito").join(" + ")})`,
     `Componente: ${ricerca ? ricerca.nome + ` (ricerca n. ${ricerca.id})` : "ricerca personalizzata"}`,
-    ...links.map(([url, nome]) => `Link${nome ? ` (${nome})` : ""}: ${url}`),
+    ...links.map(([url, nome, sito]) => `Link ${sito}${nome ? ` (${nome})` : ""}: ${url}`),
     `Parole da cercare: ${p.parole}`,
     `Escludi annunci che contengono: ${p.escludi || "nessuna parola"}`,
     `Prezzo: ${p.min ? "da " + p.min + " € " : ""}fino a ${p.max || "?"} € spedizione inclusa`,
@@ -950,7 +965,8 @@ function richiestaPerClaude(p, ricerca) {
     p.note ? `Altre indicazioni: ${p.note}` : "",
     ``,
     `Apri ${links.length > 1 ? "i link" : "il link"} con il browser, guarda gli annunci della prima pagina e scarta quelli che non sono proprio il componente cercato (portatili, pezzi rotti, ricambi, PC interi, modelli diversi). ` +
-    `Salva gli annunci validi nel gestionale (tabella annunci, fonte subito, tipo "ricerca Claude") e dimmi i 3 migliori con il link. Non contattare venditori e non comprare niente.`,
+    `Salva gli annunci validi nel gestionale (tabella annunci, fonte subito o facebook, tipo "ricerca Claude") e dimmi i 3 migliori con il link. ` +
+    `Su Facebook non accedere all'account (chiudi gli inviti a iscriverti), apri solo la prima pagina, e controlla nell'annuncio se c'è la spedizione. Non contattare venditori e non comprare niente.`,
   ].filter((r) => r !== "").join("\n");
 }
 
@@ -959,13 +975,18 @@ function mostraCerca() {
   const el = $("#tab-cerca");
   el.innerHTML = `
     <div class="card">
-      <h2 class="sez" style="margin-top:0">🔎 Cerca su Subito</h2>
-      <p class="meta">Scegli il componente e i parametri. "Apri su Subito" ti porta ai risultati filtrati (con ritiro e spedizione insieme sono due ricerche: una nella tua zona, una sugli annunci spediti da tutta Italia). "Chiedi a Claude" copia una richiesta pronta: incollala nella chat del progetto e Claude controlla gli annunci per te e mette quelli buoni nella pagina Offerte (serve il PC acceso con l'app Claude aperta).</p>
+      <h2 class="sez" style="margin-top:0">🔎 Cerca su Subito e Facebook Marketplace</h2>
+      <p class="meta">Scegli il componente, i siti e i parametri. I pulsanti ↗️ aprono i risultati filtrati: su Subito ai risultati filtrati (con ritiro e spedizione insieme sono due ricerche: una nella tua zona, una sugli annunci spediti da tutta Italia); su Facebook Marketplace la ricerca è intorno a Legnago (60 km per il solo ritiro, 250 km altrimenti). "Chiedi a Claude" copia una richiesta pronta: incollala nella chat del progetto e Claude controlla gli annunci per te e mette quelli buoni nella pagina Offerte (serve il PC acceso con l'app Claude aperta).</p>
       <div class="filtri" style="margin-top:12px">
         <select id="csRicerca" style="min-width:220px">
           <option value="">— ricerca personalizzata —</option>
           ${opzioniRicerche("")}
         </select>
+      </div>
+      <div class="filtri">
+        <span class="meta">Siti:</span>
+        <label><input type="checkbox" id="csSubito" checked> Subito</label>
+        <label><input type="checkbox" id="csFacebook" checked> Facebook Marketplace</label>
       </div>
       <div class="filtri">
         <label style="flex:1;min-width:220px">Parole da cercare (alternative separate da | )<br><input id="csParole" style="width:100%" placeholder="es. rtx 4070 super"></label>
@@ -992,6 +1013,7 @@ function mostraCerca() {
   const leggi = () => ({
     parole: $("#csParole").value, escludi: $("#csEscludi").value, min: $("#csMin").value, max: $("#csMax").value,
     zona: $("#csZona").value, ordine: $("#csOrdine").value, consegna: $("#csConsegna").value, note: $("#csNote").value,
+    siti: [$("#csSubito").checked && "subito", $("#csFacebook").checked && "facebook"].filter(Boolean).join(","),
   });
   const ricercaScelta = () => ricerche.find((r) => String(r.id) === $("#csRicerca").value);
   const aggiorna = () => {
@@ -999,8 +1021,8 @@ function mostraCerca() {
     $("#csAnteprima").textContent = richiestaPerClaude(p, ricercaScelta());
     $("#csZona").disabled = p.consegna === "spedizione";
     // Un pulsante per ogni ricerca da aprire (con "tutti e 2" sono due)
-    $("#csApri").innerHTML = linkDaUsare(p).map(([url, nome]) =>
-      `<a class="b" style="text-decoration:none;display:inline-block;margin:0 6px 6px 0" target="_blank" rel="noopener" href="${esc(url)}">↗️ Subito${nome ? ": " + esc(nome) : ""}</a>`).join("");
+    $("#csApri").innerHTML = linkDaUsare(p).map(([url, nome, sito]) =>
+      `<a class="b" style="text-decoration:none;display:inline-block;margin:0 6px 6px 0" target="_blank" rel="noopener" href="${esc(url)}">↗️ ${sito}${nome ? ": " + esc(nome) : ""}</a>`).join("");
     const sel = $("#csRicerca").value;
     if (sel) { salvati[sel] = leggi(); localStorage.setItem("cercaSubito2", JSON.stringify(salvati)); }
   };
@@ -1013,12 +1035,14 @@ function mostraCerca() {
     };
     $("#csParole").value = p.parole; $("#csEscludi").value = p.escludi; $("#csMin").value = p.min; $("#csMax").value = p.max;
     $("#csZona").value = p.zona; $("#csOrdine").value = p.ordine; $("#csConsegna").value = p.consegna ?? "tutti"; $("#csNote").value = p.note;
+    const siti = sitiScelti(p); $("#csSubito").checked = siti.includes("subito"); $("#csFacebook").checked = siti.includes("facebook");
     aggiorna();
   };
   $("#csRicerca").onchange = compila;
   el.querySelectorAll("input, select:not(#csRicerca)").forEach((x) => (x.oninput = x.onchange = aggiorna));
   $("#csClaude").onclick = async () => {
     if (!$("#csParole").value.trim()) return alert("Scrivi cosa cercare.");
+    if (!$("#csSubito").checked && !$("#csFacebook").checked) return alert("Scegli almeno un sito.");
     const testo = richiestaPerClaude(leggi(), ricercaScelta());
     try {
       await navigator.clipboard.writeText(testo);
