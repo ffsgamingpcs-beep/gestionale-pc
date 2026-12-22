@@ -101,7 +101,7 @@
       <button data-tab="offerte" class="on">Offerte</button>
       <button data-tab="magazzino">Magazzino</button>
       <button data-tab="builder">Builder</button>
-      <button data-tab="cerca">Cerca Subito/FB</button>
+      <button data-tab="cerca">Cerca su Subito, FB, Vinted</button>
       <button data-tab="mercato">Ricerca di mercato</button>
       <button data-tab="ricerche">Ricerche</button>
     </nav>
@@ -270,7 +270,7 @@ async function mostraOfferte() {
       tutte: "Tutti i prodotti trovati, dal più recente (i bundle sono nella loro sezione).",
     }[vistaOfferte]}</p>
     ${error ? `<div class="card err">${esc(error.message)}</div>` : ""}
-    ${!lista.length ? `<div class="card vuoto">${vistaOfferte === "aste" ? "Nessuna asta in corso tra le offerte trovate." : `Nessun prodotto per ora. Usa la pagina "Cerca Subito/FB" e "Chiedi a Claude": i prodotti trovati compaiono qui.`}</div>` : ""}
+    ${!lista.length ? `<div class="card vuoto">${vistaOfferte === "aste" ? "Nessuna asta in corso tra le offerte trovate." : `Nessun prodotto per ora. Usa la pagina "Cerca su Subito, FB, Vinted" e "Chiedi a Claude": i prodotti trovati compaiono qui.`}</div>` : ""}
     ${lista.map((a) => `
       <div class="card stato-${a.stato}">
         <div class="riga">
@@ -938,13 +938,24 @@ function linkFacebook(p, parole) {
   if (p.ordine === "priceasc") q.set("sortBy", "price_ascend"); else q.set("sortBy", "creation_time_descend");
   return `https://www.facebook.com/marketplace/${FB_LEGNAGO}/search/?` + q.toString();
 }
-const sitiScelti = (p) => (p.siti ?? "subito,facebook").split(",").filter(Boolean);
+// Vinted: catalogo nazionale, solo spedizione (niente zona). Parametri come sul sito: search_text, price_from, price_to, order
+function linkVinted(p, parole) {
+  const q = new URLSearchParams({ search_text: parole.trim(), order: p.ordine === "priceasc" ? "price_low_to_high" : "newest_first" });
+  if (p.min) q.set("price_from", p.min);
+  if (p.max) q.set("price_to", p.max);
+  return "https://www.vinted.it/catalog?" + q.toString();
+}
+const NOMI_SITI = { subito: "Subito", facebook: "Facebook Marketplace", vinted: "Vinted" };
+const sitiScelti = (p) => (p.siti ?? "subito,facebook,vinted").split(",").filter(Boolean);
 
 // Un link per ogni alternativa e per ogni tipo di consegna: [url, etichetta, sito]
 function linkDaUsare(p) {
   const siti = sitiScelti(p);
   const alt = paroleDivise(p);
-  const fb = siti.includes("facebook") ? alt.map((parole) => [linkFacebook(p, parole), alt.length > 1 ? parole : "", "Facebook"]) : [];
+  const fb = [
+    ...(siti.includes("facebook") ? alt.map((parole) => [linkFacebook(p, parole), alt.length > 1 ? parole : "", "Facebook"]) : []),
+    ...(siti.includes("vinted") && p.consegna !== "ritiro" ? alt.map((parole) => [linkVinted(p, parole), alt.length > 1 ? parole : "", "Vinted"]) : []),
+  ];
   if (!siti.includes("subito")) return fb;
   const modi = p.consegna === "tutti" ? [["ritiro", "ritiro a mano"], ["spedizione", "con spedizione"]]
     : [[p.consegna, p.consegna === "ritiro" ? "ritiro a mano" : "con spedizione"]];
@@ -955,7 +966,7 @@ function linkDaUsare(p) {
 function richiestaPerClaude(p, ricerca) {
   const links = linkDaUsare(p);
   return [
-    `Ricerca annunci per il gestionale (${sitiScelti(p).map((x) => x === "facebook" ? "Facebook Marketplace" : "Subito").join(" + ")})`,
+    `Ricerca annunci per il gestionale (${sitiScelti(p).map((x) => NOMI_SITI[x] ?? x).join(" + ")})`,
     `Componente: ${ricerca ? ricerca.nome + ` (ricerca n. ${ricerca.id})` : "ricerca personalizzata"}`,
     ...links.map(([url, nome, sito]) => `Link ${sito}${nome ? ` (${nome})` : ""}: ${url}`),
     `Parole da cercare: ${p.parole}`,
@@ -965,8 +976,8 @@ function richiestaPerClaude(p, ricerca) {
     p.note ? `Altre indicazioni: ${p.note}` : "",
     ``,
     `Apri ${links.length > 1 ? "i link" : "il link"} con il browser, guarda gli annunci della prima pagina e scarta quelli che non sono proprio il componente cercato (portatili, pezzi rotti, ricambi, PC interi, modelli diversi). ` +
-    `Salva gli annunci validi nel gestionale (tabella annunci, fonte subito o facebook, tipo "ricerca Claude") e dimmi i 3 migliori con il link. ` +
-    `Su Facebook non accedere all'account (chiudi gli inviti a iscriverti), apri solo la prima pagina, e controlla nell'annuncio se c'è la spedizione. Non contattare venditori e non comprare niente.`,
+    `Salva gli annunci validi nel gestionale (tabella annunci, fonte subito, facebook o vinted, tipo "ricerca Claude") e dimmi i 3 migliori con il link. ` +
+    `Su Facebook e Vinted non accedere all'account (chiudi gli inviti a iscriverti), apri solo la prima pagina; su Facebook controlla nell'annuncio se c'è la spedizione, su Vinted conta spedizione e protezione acquisti nel totale. Non contattare venditori e non comprare niente.`,
   ].filter((r) => r !== "").join("\n");
 }
 
@@ -975,8 +986,8 @@ function mostraCerca() {
   const el = $("#tab-cerca");
   el.innerHTML = `
     <div class="card">
-      <h2 class="sez" style="margin-top:0">🔎 Cerca su Subito e Facebook Marketplace</h2>
-      <p class="meta">Scegli il componente, i siti e i parametri. I pulsanti ↗️ aprono i risultati filtrati: su Subito ai risultati filtrati (con ritiro e spedizione insieme sono due ricerche: una nella tua zona, una sugli annunci spediti da tutta Italia); su Facebook Marketplace la ricerca è intorno a Legnago (60 km per il solo ritiro, 250 km altrimenti). "Chiedi a Claude" copia una richiesta pronta: incollala nella chat del progetto e Claude controlla gli annunci per te e mette quelli buoni nella pagina Offerte (serve il PC acceso con l'app Claude aperta).</p>
+      <h2 class="sez" style="margin-top:0">🔎 Cerca su Subito, Facebook Marketplace e Vinted</h2>
+      <p class="meta">Scegli il componente, i siti e i parametri. I pulsanti ↗️ aprono i risultati filtrati: su Subito ai risultati filtrati (con ritiro e spedizione insieme sono due ricerche: una nella tua zona, una sugli annunci spediti da tutta Italia); su Facebook Marketplace la ricerca è intorno a Legnago (60 km per il solo ritiro, 250 km altrimenti); Vinted è solo con spedizione da tutta Italia, quindi non compare con "Solo ritiro a mano". "Chiedi a Claude" copia una richiesta pronta: incollala nella chat del progetto e Claude controlla gli annunci per te e mette quelli buoni nella pagina Offerte (serve il PC acceso con l'app Claude aperta).</p>
       <div class="filtri" style="margin-top:12px">
         <select id="csRicerca" style="min-width:220px">
           <option value="">— ricerca personalizzata —</option>
@@ -987,6 +998,7 @@ function mostraCerca() {
         <span class="meta">Siti:</span>
         <label><input type="checkbox" id="csSubito" checked> Subito</label>
         <label><input type="checkbox" id="csFacebook" checked> Facebook Marketplace</label>
+        <label><input type="checkbox" id="csVinted" checked> Vinted</label>
       </div>
       <div class="filtri">
         <label style="flex:1;min-width:220px">Parole da cercare (alternative separate da | )<br><input id="csParole" style="width:100%" placeholder="es. rtx 4070 super"></label>
@@ -1013,7 +1025,7 @@ function mostraCerca() {
   const leggi = () => ({
     parole: $("#csParole").value, escludi: $("#csEscludi").value, min: $("#csMin").value, max: $("#csMax").value,
     zona: $("#csZona").value, ordine: $("#csOrdine").value, consegna: $("#csConsegna").value, note: $("#csNote").value,
-    siti: [$("#csSubito").checked && "subito", $("#csFacebook").checked && "facebook"].filter(Boolean).join(","),
+    siti: [$("#csSubito").checked && "subito", $("#csFacebook").checked && "facebook", $("#csVinted").checked && "vinted"].filter(Boolean).join(","),
   });
   const ricercaScelta = () => ricerche.find((r) => String(r.id) === $("#csRicerca").value);
   const aggiorna = () => {
@@ -1035,14 +1047,14 @@ function mostraCerca() {
     };
     $("#csParole").value = p.parole; $("#csEscludi").value = p.escludi; $("#csMin").value = p.min; $("#csMax").value = p.max;
     $("#csZona").value = p.zona; $("#csOrdine").value = p.ordine; $("#csConsegna").value = p.consegna ?? "tutti"; $("#csNote").value = p.note;
-    const siti = sitiScelti(p); $("#csSubito").checked = siti.includes("subito"); $("#csFacebook").checked = siti.includes("facebook");
+    const siti = sitiScelti(p); $("#csSubito").checked = siti.includes("subito"); $("#csFacebook").checked = siti.includes("facebook"); $("#csVinted").checked = siti.includes("vinted");
     aggiorna();
   };
   $("#csRicerca").onchange = compila;
   el.querySelectorAll("input, select:not(#csRicerca)").forEach((x) => (x.oninput = x.onchange = aggiorna));
   $("#csClaude").onclick = async () => {
     if (!$("#csParole").value.trim()) return alert("Scrivi cosa cercare.");
-    if (!$("#csSubito").checked && !$("#csFacebook").checked) return alert("Scegli almeno un sito.");
+    if (!$("#csSubito").checked && !$("#csFacebook").checked && !$("#csVinted").checked) return alert("Scegli almeno un sito.");
     const testo = richiestaPerClaude(leggi(), ricercaScelta());
     try {
       await navigator.clipboard.writeText(testo);
