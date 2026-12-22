@@ -1,7 +1,7 @@
 // Edge Function Supabase: proposta settimanale dei prezzi di riferimento.
 // Per ogni ricerca attiva legge da eBay.it gli annunci USATI ATTIVI (prezzi richiesti, non di vendita:
 // i venduti non sono nell'API pubblica), anche quelli sopra il prezzo massimo, e salva in analisi_prezzi
-// la mediana e, come proposta, la mediana meno impostazioni.rif_sotto_media_pct (2,5% di partenza). Non cambia i riferimenti: li applica Francesco dal gestionale.
+// la mediana e, come proposta, la mediana meno impostazioni.rif_sotto_media_pct (15% scelto da Francesco). Non cambia i riferimenti: li applica Francesco dal gestionale.
 //
 // Lanciata ogni lunedì da pg_cron (header x-cron-secret) oppure dal gestionale da un utente autenticato.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -58,6 +58,8 @@ async function prezziInVendita(token: string, r: Ricerca, imp: Impostazioni): Pr
   return ((await res.json()).itemSummaries ?? [])
     // i pezzi rotti abbasserebbero le proposte
     .filter((it: unknown) => !perRicambi(it))
+    // niente aste, nemmeno quelle con "Compralo subito": passano il filtro FIXED_PRICE ma il prezzo sarebbe l'offerta attuale
+    .filter((it: { buyingOptions?: string[] }) => !(it.buyingOptions ?? []).includes("AUCTION"))
     // inserzioni con varianti (1/2/4 TB...): il prezzo mostrato è della più economica, quindi fuori dal campione
     .filter((it: { itemGroupHref?: string; itemId?: string }) => !it.itemGroupHref && /\|0$/.test(it.itemId ?? "|0"))
     .map(daEbay)
@@ -94,7 +96,7 @@ Deno.serve(async (req) => {
   }
   const righe = [];
   const errori: string[] = [];
-  const sotto = Number((imp as { rif_sotto_media_pct?: number })?.rif_sotto_media_pct ?? 2.5);
+  const sotto = Number((imp as { rif_sotto_media_pct?: number })?.rif_sotto_media_pct ?? 15);
   for (const r of (ricerche ?? []) as Ricerca[]) {
     try {
       const { mediana, usati, quartile } = medianaPulita(await prezziInVendita(token, r, imp as Impostazioni));
