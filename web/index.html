@@ -1066,10 +1066,8 @@ async function mostraMercato() {
     </div>
     <div class="card" style="border-left:4px solid var(--warn)">
       <b>🔬 Analisi approfondita</b> <span class="meta">· Claude in chat: eBay venduti, Subito, Amazon</span>
-      <p class="meta">1) Spunta i componenti nella tabella e premi "Chiedi a Claude": la richiesta viene copiata, incollala nella chat del progetto. 2) Alla fine Claude ti manda una riga che inizia con <code>GPC1</code>: incollala qui sotto e premi "Aggiorna prezzi". Incollarla vale come conferma; le righe sbagliate vengono scartate e segnalate.</p>
+      <p class="meta">1) Spunta i componenti nella tabella qui sotto (ci sono anche "Seleziona tutti" e "Deseleziona tutti") e premi "Chiedi a Claude": la richiesta viene copiata, incollala nella chat del progetto. 2) Alla fine Claude ti manda una riga che inizia con <code>GPC1</code>: incollala qui sotto e premi "Aggiorna prezzi". Incollarla vale come conferma; le righe sbagliate vengono scartate e segnalate.</p>
       <div class="azioni">
-        <button class="b" id="mkTutti">Seleziona tutti</button>
-        <button class="b" id="mkVecchi">Seleziona quelli non controllati da 30 giorni</button>
         <button class="b p" id="mkClaude">🤖 Chiedi a Claude</button>
       </div>
       <div class="filtri" style="margin-top:8px">
@@ -1080,6 +1078,11 @@ async function mostraMercato() {
     </div>
     <label class="meta" style="display:block;margin:0 0 10px"><input type="checkbox" id="mkBuilder" checked> Quando un riferimento cambia (Applica o codice), aggiorna anche il valore usato nel catalogo del builder</label>
     <p class="meta">Con 🚫 metti in pausa un componente in questa pagina (la ricerca delle offerte continua); ripremi 🚫 per riattivarlo.</p>
+    <div class="azioni" style="margin-bottom:8px">
+      <button class="b" id="mkTutti">Seleziona tutti</button>
+      <button class="b" id="mkNessuno">Deseleziona tutti</button>
+      <button class="b" id="mkVecchi">Seleziona quelli non controllati da 30 giorni</button>
+    </div>
     <div style="overflow-x:auto"><table>
       <tr><th></th><th>Componente</th><th>Riferimento attuale</th><th>eBay venduti</th><th>eBay in vendita</th><th>Subito</th><th>Amazon nuovo</th><th>Proposto</th><th></th></tr>
       ${ricerche.map((r) => {
@@ -1114,6 +1117,7 @@ async function mostraMercato() {
 
   const scelti = () => ricerche.filter((r) => { const c = el.querySelector(`[data-sel="${r.id}"]`); return c.checked && !c.disabled; });
   $("#mkTutti").onclick = () => el.querySelectorAll("[data-sel]").forEach((c) => (c.checked = !c.disabled));
+  $("#mkNessuno").onclick = () => el.querySelectorAll("[data-sel]").forEach((c) => (c.checked = false));
   el.querySelectorAll("[data-pausa]").forEach((b) => b.onclick = async () => {
     const r = ricerche.find((x) => String(x.id) === b.dataset.pausa);
     const nuovo = r.mercato_attivo === false;
