@@ -64,6 +64,7 @@
   .catalogo input[type=number] { width:70px; }
   .catalogo select { max-width:150px; }
   .catalogo { overflow-x:auto; }
+  tr.pausa td:not(:first-child) { opacity:.35; }
   /* Telefono */
   @media (max-width:700px) {
     header { padding:8px 10px; gap:6px; }
@@ -337,7 +338,7 @@ async function mostraMagazzino() {
       <form id="formComp" class="filtri" style="margin:0">
         <select id="cModello" style="max-width:260px">${opzioniModelli(null)}</select>
         <select id="cCat">${Object.entries(CATEGORIE).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
-        <input id="cMod" placeholder="Descrizione (es. RTX 4070 Asus Dual)" required style="flex:1;min-width:200px">
+        <input id="cMod" placeholder="Descrizione, facoltativa (es. RTX 4070 Asus Dual)" style="flex:1;min-width:200px">
         <input id="cPrezzo" type="number" step="0.01" placeholder="Prezzo €" required style="width:110px">
         <select id="cConsegna"><option value="arrivato">✅ Arrivato</option><option value="spedito">🚚 Spedito</option></select>
         <button class="b p">Aggiungi</button>
@@ -348,7 +349,8 @@ async function mostraMagazzino() {
       <tr><th>Categoria</th><th>Descrizione</th><th>Modello catalogo</th><th>Pagato €</th><th>Data</th><th>Fonte</th><th>Consegna</th><th>Testato</th><th></th></tr>
       ${lista.map((c) => `<tr>
         <td>${esc(CATEGORIE[c.categoria] ?? c.categoria)}</td>
-        <td><input data-descrizione="${c.id}" value="${esc(c.modello)}" style="width:100%;min-width:140px">${c.pc_id ? ` <span class="chip">in un PC</span>` : ""}</td>
+        <td data-desc-cella="${c.id}"><span>${c.modello ? esc(c.modello) : `<span class="meta">senza descrizione</span>`}</span>
+          <button class="b" data-edita="${c.id}" style="padding:2px 8px;margin-left:4px">✏️ Edita</button>${c.pc_id ? ` <span class="chip">in un PC</span>` : ""}</td>
         <td><select data-modello="${c.id}" style="max-width:180px">${opzioniModelli(c.modello_id)}</select></td>
         <td><input type="number" step="0.01" data-prezzo="${c.id}" value="${c.prezzo_pagato}" style="width:80px"></td>
         <td>${new Date(c.acquistato_il).toLocaleDateString("it-IT")}</td>
@@ -374,11 +376,22 @@ async function mostraMagazzino() {
   };
   document.querySelectorAll("#tab-magazzino input[type=checkbox]").forEach((cb) =>
     cb.onchange = () => db.from("componenti").update({ testato: cb.checked }).eq("id", cb.dataset.id));
-  document.querySelectorAll("#tab-magazzino input[data-descrizione]").forEach((inp) => inp.onchange = async () => {
-    const testo = inp.value.trim();
-    if (!testo) return mostraMagazzino();
-    const { error } = await db.from("componenti").update({ modello: testo }).eq("id", inp.dataset.descrizione);
-    if (error) alert("Errore: " + error.message); else Object.assign(componenti.find((c) => String(c.id) === inp.dataset.descrizione), { modello: testo });
+  // Descrizione: si modifica solo dopo "Edita", e può restare vuota
+  document.querySelectorAll("#tab-magazzino [data-edita]").forEach((btn) => btn.onclick = () => {
+    const c = componenti.find((x) => String(x.id) === btn.dataset.edita);
+    const cella = btn.closest("td");
+    cella.innerHTML = `<input value="${esc(c.modello)}" style="width:100%;min-width:140px" placeholder="(vuota)">
+      <div class="azioni" style="margin-top:4px"><button class="b p">Salva</button><button class="b">Annulla</button></div>`;
+    const [salva, annulla] = cella.querySelectorAll("button");
+    const inp = cella.querySelector("input");
+    inp.focus();
+    const conferma = async () => {
+      const { error } = await db.from("componenti").update({ modello: inp.value.trim() }).eq("id", c.id);
+      if (error) alert("Errore: " + error.message); else mostraMagazzino();
+    };
+    salva.onclick = conferma;
+    annulla.onclick = () => mostraMagazzino();
+    inp.onkeydown = (e) => { if (e.key === "Enter") conferma(); if (e.key === "Escape") mostraMagazzino(); };
   });
   document.querySelectorAll("#tab-magazzino select[data-consegna]").forEach((s) => s.onchange = async () => {
     const { error } = await db.from("componenti").update({ consegna: s.value }).eq("id", s.dataset.consegna);
@@ -979,7 +992,7 @@ async function mostraMercato() {
   el.innerHTML = `
     <div class="card">
       <h2 class="sez" style="margin-top:0">📈 Ricerca di mercato</h2>
-      <p class="meta">Spunta i componenti e premi "Chiedi a Claude": incolli la richiesta nella chat del progetto e Claude controlla nel browser eBay (usato, soprattutto i venduti), Subito (prezzi richiesti) e Amazon (prezzo del nuovo, fa da tetto). Ogni settimana arriva anche una proposta ⚙️ automatica, calcolata sui prezzi richiesti degli annunci eBay attivi: prima di applicarla controlla i prezzi veri con "Vedi venduti" e correggi il numero se serve. Il riferimento cambia solo se premi <b>Applica</b>. Ricorda che il riferimento sposta anche i prezzi massimi in Auto.</p>
+      <p class="meta">Spunta i componenti e premi "Chiedi a Claude": incolli la richiesta nella chat del progetto e Claude controlla nel browser eBay (usato, soprattutto i venduti), Subito (prezzi richiesti) e Amazon (prezzo del nuovo, fa da tetto). Ogni settimana arriva anche una proposta ⚙️ automatica, calcolata sui prezzi richiesti degli annunci eBay attivi: prima di applicarla controlla i prezzi veri con "Vedi venduti" e correggi il numero se serve. Il riferimento cambia solo se premi <b>Applica</b>. Ricorda che il riferimento sposta anche i prezzi massimi in Auto. Con 🚫 metti in pausa un componente qui (la ricerca delle offerte continua); ripremi 🚫 per riattivarlo.</p>
       <div class="azioni">
         <button class="b" id="mkTutti">Seleziona tutti</button>
         <button class="b" id="mkVecchi">Seleziona quelli non controllati da 30 giorni</button>
@@ -997,8 +1010,10 @@ async function mostraMercato() {
         const pochi = a?.origine === "server" && ((a.ebay_in_vendita_n ?? 0) < 5 || /troppo poch/i.test(a.note ?? ""));
         const proposta = a?.stato === "proposta" && !pochi;
         const diff = a ? a.rif_proposto - r.prezzo_rif : 0;
-        return `<tr data-id="${r.id}">
-          <td><input type="checkbox" data-sel="${r.id}"></td>
+        const pausa = r.mercato_attivo === false;
+        return `<tr data-id="${r.id}" class="${pausa ? "pausa" : ""}">
+          <td style="white-space:nowrap"><input type="checkbox" data-sel="${r.id}" ${pausa ? "disabled" : ""}>
+            <button class="b" data-pausa="${r.id}" title="${pausa ? "Riattiva nella ricerca di mercato" : "Metti in pausa nella ricerca di mercato"}" style="padding:2px 6px;${pausa ? "opacity:1;border-color:var(--ko)" : ""}">🚫</button></td>
           <td>${esc(r.nome)}<div class="meta">${a ? `${a.origine === "server" ? "⚙️ automatica" : "🤖 Claude"} · ${quando(a.creata_il)}${a.stato !== "proposta" ? ` · ${a.stato}` : ""}` : "mai controllato"}</div>
             <a class="b" style="display:inline-block;margin-top:4px;text-decoration:none" target="_blank" rel="noopener" href="${esc(linkVendutiEbay(r))}">🔎 Vedi venduti</a></td>
           <td><b>${euro(r.prezzo_rif)}</b><div class="meta">max ${euro(r.prezzo_max)}</div></td>
@@ -1018,11 +1033,19 @@ async function mostraMercato() {
       }).join("")}
     </table></div>`;
 
-  const scelti = () => ricerche.filter((r) => el.querySelector(`[data-sel="${r.id}"]`).checked);
-  $("#mkTutti").onclick = () => el.querySelectorAll("[data-sel]").forEach((c) => (c.checked = true));
+  const scelti = () => ricerche.filter((r) => { const c = el.querySelector(`[data-sel="${r.id}"]`); return c.checked && !c.disabled; });
+  $("#mkTutti").onclick = () => el.querySelectorAll("[data-sel]").forEach((c) => (c.checked = !c.disabled));
+  el.querySelectorAll("[data-pausa]").forEach((b) => b.onclick = async () => {
+    const r = ricerche.find((x) => String(x.id) === b.dataset.pausa);
+    const nuovo = r.mercato_attivo === false;
+    const { error } = await db.from("ricerche").update({ mercato_attivo: nuovo }).eq("id", r.id);
+    if (error) return alert("Errore: " + error.message);
+    r.mercato_attivo = nuovo;
+    mostraMercato();
+  });
   $("#mkVecchi").onclick = () => el.querySelectorAll("[data-sel]").forEach((c) => {
     const a = ultima[c.dataset.sel];
-    c.checked = !a || Date.now() - new Date(a.creata_il) > 30 * 864e5;
+    c.checked = !c.disabled && (!a || Date.now() - new Date(a.creata_il) > 30 * 864e5);
   });
   $("#mkRicalcola").onclick = async (e) => {
     e.target.disabled = true;
@@ -1065,7 +1088,7 @@ async function mostraRicerche() {
       <label>Prezzo max automatico: riferimento meno <input type="number" id="impSconto" value="${pct}" min="0" max="90" style="width:70px"> %</label>
       <label style="margin-left:auto"><input type="checkbox" id="impNotifiche" ${impostazioni.notifiche_app_attive ? "checked" : ""}> Notifiche Vinted / Facebook dal telefono</label>
     </div>
-    <p class="meta">Avvisa solo per offerte sotto il prezzo massimo, spedizione inclusa. In <b>Auto</b> il massimo è il riferimento meno ${pct}% e si aggiorna da solo. Se scrivi un massimo a mano, la ricerca passa a <b>Manuale</b> e il tuo prezzo resta fisso.</p>
+    <p class="meta">Avvisa solo per offerte sotto il prezzo massimo, spedizione inclusa. In <b>Auto</b> riferimento e massimo sono legati: se cambi uno, l'altro si aggiorna (massimo = riferimento meno ${pct}%). In <b>Manuale</b> i due prezzi sono indipendenti.</p>
     <table>
       <tr><th>Attiva</th><th>Componente</th><th>Parole cercate</th><th>Riferimento €</th><th>Modalità</th><th>Prezzo max €</th></tr>
       ${ricerche.map((r) => `<tr data-id="${r.id}">
@@ -1093,9 +1116,8 @@ async function mostraRicerche() {
     const id = inp.closest("tr").dataset.id;
     const campo = inp.dataset.campo;
     const valore = inp.type === "checkbox" ? inp.checked : campo === "prezzo_max_auto" ? inp.value === "true" : Number(inp.value);
-    // Un massimo scritto a mano rende la ricerca Manuale
-    const modifica = campo === "prezzo_max" ? { prezzo_max: valore, prezzo_max_auto: false } : { [campo]: valore };
-    const { error } = await db.from("ricerche").update(modifica).eq("id", id);
+    // In Auto il database ricalcola l'altro prezzo (riferimento <-> massimo); a Manuale si passa solo dal selettore
+    const { error } = await db.from("ricerche").update({ [campo]: valore }).eq("id", id);
     if (error) alert("Errore: " + error.message);
     ricarica();
   });
