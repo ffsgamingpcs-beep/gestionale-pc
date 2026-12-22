@@ -101,6 +101,7 @@
       <button data-tab="magazzino">Magazzino</button>
       <button data-tab="builder">Builder</button>
       <button data-tab="cerca">Cerca su Subito</button>
+      <button data-tab="mercato">Ricerca di mercato</button>
       <button data-tab="ricerche">Ricerche</button>
     </nav>
     <span class="spazio"></span>
@@ -112,6 +113,7 @@
     <section id="tab-magazzino" hidden></section>
     <section id="tab-builder" hidden></section>
     <section id="tab-cerca" hidden></section>
+    <section id="tab-mercato" hidden></section>
     <section id="tab-ricerche" hidden></section>
   </main>
 </div>
@@ -178,7 +180,7 @@ async function caricaTutto() {
   modelli = m.data ?? [];
   if (i.data) impostazioni = i.data;
   mostraCerca();
-  await Promise.all([mostraOfferte(), mostraMagazzino(), mostraRicerche()]);
+  await Promise.all([mostraOfferte(), mostraMagazzino(), mostraRicerche(), mostraMercato()]);
   ascoltaNuoveOfferte();
 }
 
@@ -942,6 +944,95 @@ function mostraCerca() {
     window.open(CHAT_PROGETTO, "_blank", "noopener");
   };
   compila();
+}
+
+// ------------------------------------------------------------ ricerca di mercato
+// Scegli i componenti, "Chiedi a Claude" copia la richiesta: Claude guarda eBay (usato, venduti), Subito e Amazon (nuovo)
+// e salva una proposta in analisi_prezzi. Il riferimento cambia solo quando premi "Applica".
+let analisi = [];
+const mediana = (x) => (x == null ? "–" : euro(x));
+
+function richiestaMercato(scelte) {
+  return [
+    `Ricerca di mercato per il gestionale`,
+    `Componenti:`,
+    ...scelte.map((r) => `- ${r.nome} (ricerca n. ${r.id}): cerca "${alternative(r.query).join('" oppure "')}"${r.escludi?.length ? `, escludi: ${r.escludi.join(", ")}` : ""}. Riferimento attuale ${r.prezzo_rif} €`),
+    ``,
+    `Per ogni componente guarda con il browser: eBay.it usato, prima gli annunci venduti/conclusi e poi quelli in vendita; Subito.it in tutta Italia; Amazon.it per il prezzo del nuovo. ` +
+    `Scarta portatili, pezzi rotti, ricambi, PC interi e modelli diversi. Calcola le mediane (spedizione inclusa dove c'è), proponi un nuovo prezzo di riferimento per l'usato ` +
+    `e salva la proposta nel gestionale (tabella analisi_prezzi), senza cambiare il riferimento: lo applico io. Poi fammi un riassunto breve. Una pagina per sito, niente acquisti.`,
+  ].join("\n");
+}
+
+async function mostraMercato() {
+  const { data } = await db.from("analisi_prezzi").select("*").order("creata_il", { ascending: false }).limit(300);
+  analisi = data ?? [];
+  const ultima = {};
+  for (const a of analisi) if (!ultima[a.ricerca_id]) ultima[a.ricerca_id] = a;
+  const el = $("#tab-mercato");
+  const cella = (v, n) => `${mediana(v)}${n ? `<div class="meta">${n} annunci</div>` : ""}`;
+  el.innerHTML = `
+    <div class="card">
+      <h2 class="sez" style="margin-top:0">📈 Ricerca di mercato</h2>
+      <p class="meta">Spunta i componenti e premi "Chiedi a Claude": incolli la richiesta nella chat del progetto e Claude controlla nel browser eBay (usato, soprattutto i venduti), Subito (prezzi richiesti) e Amazon (prezzo del nuovo, fa da tetto). La proposta arriva qui sotto accanto al riferimento attuale: cambia solo se premi <b>Applica</b>. Ricorda che il riferimento sposta anche i prezzi massimi in Auto.</p>
+      <div class="azioni">
+        <button class="b" id="mkTutti">Seleziona tutti</button>
+        <button class="b" id="mkVecchi">Seleziona quelli non controllati da 30 giorni</button>
+        <button class="b p" id="mkClaude">🤖 Chiedi a Claude</button>
+        <span class="meta" id="mkEsito"></span>
+      </div>
+      <label class="meta" style="display:block;margin-top:8px"><input type="checkbox" id="mkBuilder" checked> Quando applico, aggiorna anche il valore usato nel catalogo del builder</label>
+    </div>
+    <div style="overflow-x:auto"><table>
+      <tr><th></th><th>Componente</th><th>Riferimento attuale</th><th>eBay venduti</th><th>eBay in vendita</th><th>Subito</th><th>Amazon nuovo</th><th>Proposto</th><th></th></tr>
+      ${ricerche.map((r) => {
+        const a = ultima[r.id];
+        const proposta = a?.stato === "proposta";
+        const diff = a ? a.rif_proposto - r.prezzo_rif : 0;
+        return `<tr data-id="${r.id}">
+          <td><input type="checkbox" data-sel="${r.id}"></td>
+          <td>${esc(r.nome)}<div class="meta">${a ? `controllato ${quando(a.creata_il)}${a.stato !== "proposta" ? ` · ${a.stato}` : ""}` : "mai controllato"}</div></td>
+          <td><b>${euro(r.prezzo_rif)}</b><div class="meta">max ${euro(r.prezzo_max)}</div></td>
+          <td>${a ? cella(a.ebay_venduti, a.ebay_venduti_n) : ""}</td>
+          <td>${a ? cella(a.ebay_in_vendita, a.ebay_in_vendita_n) : ""}</td>
+          <td>${a ? cella(a.subito, a.subito_n) : ""}</td>
+          <td>${a ? mediana(a.amazon_nuovo) : ""}</td>
+          <td>${a ? `<b class="${proposta ? (diff > 0 ? "neg" : diff < 0 ? "pos" : "") : ""}">${euro(a.rif_proposto)}</b>${proposta && diff ? `<div class="meta">${diff > 0 ? "+" : ""}${euro(diff)}</div>` : ""}` : ""}</td>
+          <td style="white-space:nowrap">${proposta ? `<button class="b p" data-applica="${a.id}">Applica</button> <button class="b" data-scarta="${a.id}">Scarta</button>` : ""}
+            ${a ? `<details><summary class="meta">dettagli</summary><div class="meta" style="max-width:280px;white-space:normal">${esc(a.note ?? "")}
+              ${(a.fonti ?? []).map((f) => f?.url && /^https:\/\//.test(f.url) ? `<br><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.sito ?? "fonte")}</a>` : "").join("")}</div></details>` : ""}</td>
+        </tr>`;
+      }).join("")}
+    </table></div>`;
+
+  const scelti = () => ricerche.filter((r) => el.querySelector(`[data-sel="${r.id}"]`).checked);
+  $("#mkTutti").onclick = () => el.querySelectorAll("[data-sel]").forEach((c) => (c.checked = true));
+  $("#mkVecchi").onclick = () => el.querySelectorAll("[data-sel]").forEach((c) => {
+    const a = ultima[c.dataset.sel];
+    c.checked = !a || Date.now() - new Date(a.creata_il) > 30 * 864e5;
+  });
+  $("#mkClaude").onclick = async () => {
+    const s = scelti();
+    if (!s.length) return alert("Spunta almeno un componente.");
+    const testo = richiestaMercato(s);
+    try { await navigator.clipboard.writeText(testo); $("#mkEsito").textContent = `Richiesta per ${s.length} componenti copiata: incollala nella chat del progetto.`; }
+    catch { prompt("Copia questo testo e incollalo nella chat del progetto:", testo); }
+    window.open(CHAT_PROGETTO, "_blank", "noopener");
+  };
+  el.querySelectorAll("[data-applica]").forEach((b) => b.onclick = async () => {
+    const a = analisi.find((x) => String(x.id) === b.dataset.applica);
+    const r = ricerche.find((x) => x.id === a.ricerca_id);
+    if (!confirm(`${r.nome}: riferimento da ${euro(r.prezzo_rif)} a ${euro(a.rif_proposto)}?${r.prezzo_max_auto !== false ? " Anche il prezzo massimo (Auto) si aggiornerà." : ""}`)) return;
+    const { error } = await db.from("ricerche").update({ prezzo_rif: a.rif_proposto }).eq("id", r.id);
+    if (error) return alert("Errore: " + error.message);
+    if ($("#mkBuilder").checked && r.modello_id) await db.from("modelli").update({ valore_usato: a.rif_proposto }).eq("id", r.modello_id);
+    await db.from("analisi_prezzi").update({ stato: "applicata" }).eq("id", a.id);
+    await caricaTutto();
+  });
+  el.querySelectorAll("[data-scarta]").forEach((b) => b.onclick = async () => {
+    await db.from("analisi_prezzi").update({ stato: "scartata" }).eq("id", b.dataset.scarta);
+    mostraMercato();
+  });
 }
 
 // ------------------------------------------------------------ ricerche
