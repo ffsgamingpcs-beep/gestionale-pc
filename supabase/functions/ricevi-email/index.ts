@@ -1,7 +1,7 @@
 // Edge Function: riceve le email di avviso inoltrate dallo script Google della Gmail aziendale,
 // le salva, estrae gli annunci e tiene quelli che rispettano ricerche e prezzi.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { corrisponde, estraiCandidati } from "./estrai.ts";
+import { avvisoSubito, corrisponde, estraiCandidati, fonteDaMittente } from "./estrai.ts";
 import { valuta, type Impostazioni, type Ricerca } from "../_shared/filtri.ts";
 
 Deno.serve(async (req) => {
@@ -26,6 +26,20 @@ Deno.serve(async (req) => {
       break;
     }
   }
+  // Subito non mette gli annunci nell'email: salviamo una segnalazione con il link alla ricerca
+  const avviso = !candidati.length && fonteDaMittente(email.mittente ?? "") === "subito"
+    ? avvisoSubito(email.html ?? "", email.oggetto ?? "") : null;
+  if (avviso) {
+    const r = ordinate.find((x) => corrisponde(avviso.testo, x.query));
+    righe.push({
+      fonte: "subito", id_esterno: "avviso-" + email.id, ricerca_id: r?.id ?? null,
+      titolo: `${avviso.nuovi} ${avviso.nuovi === 1 ? "nuovo annuncio" : "nuovi annunci"} su Subito per "${avviso.testo}"`,
+      prezzo: null, spedizione: null, totale: null, sconto_pct: null,
+      condizione: avviso.prezzoMax ? `ricerca Subito fino a ${avviso.prezzoMax} €` : "",
+      tipo: "avviso ricerca", venditore: "", luogo: "", url: avviso.url,
+      trovato_il: email.data,
+    });
+  }
   let nuovi = 0;
   if (righe.length) {
     const { data } = await db.from("annunci").upsert(righe, { onConflict: "fonte,id_esterno", ignoreDuplicates: true }).select("id_esterno");
@@ -34,7 +48,7 @@ Deno.serve(async (req) => {
   await db.from("email_avvisi").upsert({
     id: email.id, mittente: email.mittente, oggetto: email.oggetto, ricevuta_il: email.data,
     // l'HTML si conserva solo per le email di avviso annunci: quelle di servizio (codici, account) non restano nel database
-    html: candidati.length || /annunc/i.test(email.oggetto ?? "") ? email.html : null, candidati: candidati.length, offerte: righe.length,
+    html: candidati.length || avviso || /annunc/i.test(email.oggetto ?? "") ? email.html : null, candidati: candidati.length, offerte: righe.length,
   }, { onConflict: "id" });
   return new Response(JSON.stringify({ candidati: candidati.length, offerte: righe.length, nuovi }), { headers: { "Content-Type": "application/json" } });
 });
