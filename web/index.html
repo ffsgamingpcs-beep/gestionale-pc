@@ -108,7 +108,7 @@
       <button data-tab="offerte" class="on">Offerte</button>
       <button data-tab="magazzino">Magazzino</button>
       <button data-tab="builder">Builder</button>
-      <button data-tab="cerca">Cerca su Subito, FB, Vinted</button>
+      <button data-tab="cerca">Cerca su Subito, FB, Vinted, eBay</button>
       <button data-tab="mercato">Ricerca di mercato</button>
       <button data-tab="ricerche">Ricerche</button>
     </nav>
@@ -306,7 +306,7 @@ async function mostraOfferte() {
       tutte: "Tutti i prodotti trovati, dal più recente (i bundle sono nella loro sezione).",
     }[vistaOfferte]}</p>
     ${error ? `<div class="card err">${esc(error.message)}</div>` : ""}
-    ${!lista.length ? `<div class="card vuoto">${vistaOfferte === "aste" ? "Nessuna asta in corso tra le offerte trovate." : `Nessun prodotto per ora. Usa la pagina "Cerca su Subito, FB, Vinted" e "Chiedi a Claude": i prodotti trovati compaiono qui.`}</div>` : ""}
+    ${!lista.length ? `<div class="card vuoto">${vistaOfferte === "aste" ? "Nessuna asta in corso tra le offerte trovate." : `Nessun prodotto per ora. Usa la pagina "Cerca su Subito, FB, Vinted, eBay": i prodotti trovati compaiono qui.`}</div>` : ""}
     ${lista.map((a) => `
       <div class="card stato-${a.stato}">
         <div class="riga">
@@ -329,7 +329,7 @@ async function mostraOfferte() {
               : `<div class="${risparmioBundle(a) >= 0 ? "sconto" : "meta neg"}" style="text-align:right">somma riferimenti ${euro(a.bundle_rif_somma)} · ${risparmioBundle(a) >= 0 ? "risparmi" : "costa di più di"} ${euro(Math.abs(risparmioBundle(a)))}</div>`)
             : sconto(a) == null ? "" : sconto(a) >= 0 ? `<div class="sconto" style="text-align:right">−${Math.round(sconto(a))}% sul riferimento · risparmi ${euro(rif[a.ricerca_id] - a.totale)}</div>`
               : `<div class="meta neg" style="text-align:right">+${Math.round(-sconto(a))}% sopra il riferimento</div>`}`}
-            ${daTrattare(a) ? `<div style="text-align:right"><span class="chip att">🤝 Da trattare · proponi ${euro(maxDi[a.ricerca_id])}</span></div>` : ""}
+            ${daTrattare(a) ? `<div style="text-align:right"><span class="chip att">🤝 Da trattare · proponi ${euro(maxDi[a.ricerca_id])}</span>${a.accetta_proposte ? ` <span class="chip pos">💬 accetta proposte</span>` : ""}</div>` : ""}
           </div>
         </div>
         <div class="azioni" data-fonte="${esc(a.fonte)}" data-id="${esc(a.id_esterno)}">
@@ -983,8 +983,17 @@ function linkVinted(p, parole) {
   if (p.max) q.set("price_to", p.max);
   return "https://www.vinted.it/catalog?" + q.toString();
 }
-const NOMI_SITI = { subito: "Subito", facebook: "Facebook Marketplace", vinted: "Vinted" };
-const sitiScelti = (p) => (p.siti ?? "subito,facebook,vinted").split(",").filter(Boolean);
+const NOMI_SITI = { subito: "Subito", facebook: "Facebook Marketplace", vinted: "Vinted", ebay: "eBay" };
+const sitiScelti = (p) => (p.siti ?? "subito,facebook,vinted,ebay").split(",").filter(Boolean);
+// eBay non passa da Claude: la ricerca completa la fa il server con l'API ufficiale (pulsante "Cerca su eBay ora")
+const sitiClaude = (p) => sitiScelti(p).filter((x) => x !== "ebay");
+// eBay.it: usato, Compralo Subito, solo Italia, ordinato per prezzo + spedizione (solo per guardare a mano)
+function linkEbay(p, parole) {
+  const q = new URLSearchParams({ _nkw: parole.trim(), LH_ItemCondition: "3000", LH_BIN: "1", LH_PrefLoc: "1", _sop: p.ordine === "priceasc" ? "15" : "10" });
+  if (p.min) q.set("_udlo", p.min);
+  if (p.max) q.set("_udhi", p.max);
+  return "https://www.ebay.it/sch/i.html?" + q.toString();
+}
 
 // Un link per ogni alternativa e per ogni tipo di consegna: [url, etichetta, sito]
 function linkDaUsare(p) {
@@ -993,6 +1002,7 @@ function linkDaUsare(p) {
   const fb = [
     ...(siti.includes("facebook") ? alt.map((parole) => [linkFacebook(p, parole), alt.length > 1 ? parole : "", "Facebook"]) : []),
     ...(siti.includes("vinted") && p.consegna !== "ritiro" ? alt.map((parole) => [linkVinted(p, parole), alt.length > 1 ? parole : "", "Vinted"]) : []),
+    ...(siti.includes("ebay") ? alt.map((parole) => [linkEbay(p, parole), alt.length > 1 ? parole : "", "eBay"]) : []),
   ];
   if (!siti.includes("subito")) return fb;
   const modi = p.consegna === "tutti" ? [["ritiro", "ritiro a mano"], ["spedizione", "con spedizione"]]
@@ -1010,10 +1020,10 @@ const minRicerca = (r) => Number(r.prezzo_rif) > 0 ? Math.round(Number(r.prezzo_
 const maxRicerca = (r) => Math.round(Number(r.prezzo_rif) * (1 + Number(impostazioni.cerca_sopra_rif_pct ?? 0) / 100));
 
 function bloccoComponente(p, ricerca, numero) {
-  const links = linkDaUsare(p);
+  const links = linkDaUsare(p).filter(([, , sito]) => sito !== "eBay");
   return [
     `${numero ? numero + ". " : ""}Componente: ${ricerca ? ricerca.nome + ` (ricerca n. ${ricerca.id})` : "ricerca personalizzata"}`,
-    `Siti: ${sitiScelti(p).map((x) => NOMI_SITI[x] ?? x).join(", ")}`,
+    `Siti: ${sitiClaude(p).map((x) => NOMI_SITI[x] ?? x).join(", ")}`,
     ...links.map(([url, nome, sito]) => `Link ${sito}${nome ? ` (${nome})` : ""}: ${url}`),
     `Parole da cercare: ${p.parole}`,
     `Escludi annunci che contengono: ${p.escludi || "nessuna parola"}`,
@@ -1026,7 +1036,8 @@ function bloccoComponente(p, ricerca, numero) {
 
 // voci = [{ p, ricerca }]: uno o più componenti, ognuno con i suoi link e parametri
 function richiestaPerClaude(voci) {
-  const siti = [...new Set(voci.flatMap((v) => sitiScelti(v.p)))];
+  voci = voci.filter((v) => sitiClaude(v.p).length);
+  const siti = [...new Set(voci.flatMap((v) => sitiClaude(v.p)))];
   const piu = voci.length > 1;
   return [
     `Ricerca annunci per il gestionale (${siti.map((x) => NOMI_SITI[x] ?? x).join(" + ")})`,
@@ -1040,17 +1051,19 @@ function richiestaPerClaude(voci) {
 }
 
 function mostraCerca() {
-  // cercaSubito4: come la 3, ma con il prezzo minimo automatico (40% del riferimento) dove era vuoto
-  const salvati = JSON.parse(localStorage.getItem("cercaSubito4") || "null") ?? Object.fromEntries(
-    Object.entries(JSON.parse(localStorage.getItem("cercaSubito3") || "{}")).map(([id, v]) => {
+  // cercaSubito5: impostazioni per componente salvate nel browser. Dalle versioni precedenti: prezzo minimo automatico
+  // (40% del riferimento) dove era vuoto, ed eBay aggiunto ai siti scelti
+  const salvati = JSON.parse(localStorage.getItem("cercaSubito5") || "null") ?? Object.fromEntries(
+    Object.entries(JSON.parse(localStorage.getItem("cercaSubito4") || localStorage.getItem("cercaSubito3") || "{}")).map(([id, v]) => {
       const r = ricerche.find((x) => String(x.id) === id);
-      return [id, v.min === "" && r ? { ...v, min: minRicerca(r) } : v];
+      const siti = v.siti != null && !v.siti.split(",").includes("ebay") ? [v.siti, "ebay"].filter(Boolean).join(",") : v.siti;
+      return [id, { ...v, siti, min: v.min === "" && r ? minRicerca(r) : v.min }];
     }));
   const el = $("#tab-cerca");
   el.innerHTML = `
     <div class="card">
-      <h2 class="sez" style="margin-top:0">🔎 Cerca su Subito, Facebook Marketplace e Vinted</h2>
-      <p class="meta">Scegli il componente, i siti e i parametri. I pulsanti ↗️ aprono i risultati filtrati: su Subito ai risultati filtrati (con ritiro e spedizione insieme sono due ricerche: una nella tua zona, una sugli annunci spediti da tutta Italia); su Facebook Marketplace la ricerca è intorno a Legnago (60 km per il solo ritiro, 250 km altrimenti); Vinted è solo con spedizione da tutta Italia, quindi non compare con "Solo ritiro a mano". "Chiedi a Claude" copia una richiesta pronta: incollala nella chat del progetto e Claude controlla gli annunci per te e mette quelli buoni nella pagina Offerte (serve il PC acceso con l'app Claude aperta).</p>
+      <h2 class="sez" style="margin-top:0">🔎 Cerca su Subito, Facebook Marketplace, Vinted ed eBay</h2>
+      <p class="meta">Scegli il componente, i siti e i parametri. I pulsanti ↗️ aprono i risultati filtrati: su Subito ai risultati filtrati (con ritiro e spedizione insieme sono due ricerche: una nella tua zona, una sugli annunci spediti da tutta Italia); su Facebook Marketplace la ricerca è intorno a Legnago (60 km per il solo ritiro, 250 km altrimenti); Vinted è solo con spedizione da tutta Italia, quindi non compare con "Solo ritiro a mano". eBay: "Cerca su eBay ora" fa una ricerca completa dal server (usato a prezzo fisso, tutte le pagine, anche gli annunci vecchi che il controllo ogni 10 minuti non vede), aggiorna i prezzi degli annunci eBay già trovati e toglie quelli non più disponibili; i risultati arrivano subito in Offerte, senza Claude. "Chiedi a Claude" copia una richiesta pronta: incollala nella chat del progetto e Claude controlla gli annunci per te e mette quelli buoni nella pagina Offerte (serve il PC acceso con l'app Claude aperta).</p>
       <div class="filtri" style="margin-top:12px">
         <select id="csRicerca" style="min-width:220px">
           <option value="">— ricerca personalizzata —</option>
@@ -1062,6 +1075,7 @@ function mostraCerca() {
         <label><input type="checkbox" id="csSubito" checked> Subito</label>
         <label><input type="checkbox" id="csFacebook" checked> Facebook Marketplace</label>
         <label><input type="checkbox" id="csVinted" checked> Vinted</label>
+        <label><input type="checkbox" id="csEbay" checked> eBay</label>
       </div>
       <div class="filtri">
         <label style="flex:1;min-width:220px">Parole da cercare (alternative separate da | )<br><input id="csParole" style="width:100%" placeholder="es. rtx 4070 super"></label>
@@ -1088,6 +1102,7 @@ function mostraCerca() {
         <div class="azioni" style="margin-top:6px">
           <button class="b" id="csAggiungi">➕ Aggiungi questo componente</button>
           <button class="b p" id="csClaude">🤖 Chiedi a Claude</button>
+          <button class="b" id="csEbayOra">🛒 Cerca su eBay ora</button>
           <span class="meta" id="csEsito"></span>
         </div>
       </div>
@@ -1097,7 +1112,7 @@ function mostraCerca() {
   const leggi = () => ({
     parole: $("#csParole").value, escludi: $("#csEscludi").value, min: $("#csMin").value, max: $("#csMax").value,
     zona: $("#csZona").value, ordine: $("#csOrdine").value, consegna: $("#csConsegna").value, note: $("#csNote").value,
-    siti: [$("#csSubito").checked && "subito", $("#csFacebook").checked && "facebook", $("#csVinted").checked && "vinted"].filter(Boolean).join(","),
+    siti: [$("#csSubito").checked && "subito", $("#csFacebook").checked && "facebook", $("#csVinted").checked && "vinted", $("#csEbay").checked && "ebay"].filter(Boolean).join(","),
   });
   const ricercaScelta = () => ricerche.find((r) => String(r.id) === $("#csRicerca").value);
   // lista dei componenti da cercare insieme, salvata nel browser
@@ -1123,7 +1138,7 @@ function mostraCerca() {
     $("#csApri").innerHTML = linkDaUsare(p).map(([url, nome, sito]) =>
       `<a class="b" style="text-decoration:none;display:inline-block;margin:0 6px 6px 0" target="_blank" rel="noopener" href="${esc(url)}">↗️ ${sito}${nome ? ": " + esc(nome) : ""}</a>`).join("");
     const sel = $("#csRicerca").value;
-    if (sel) { salvati[sel] = leggi(); localStorage.setItem("cercaSubito4", JSON.stringify(salvati)); }
+    if (sel) { salvati[sel] = leggi(); localStorage.setItem("cercaSubito5", JSON.stringify(salvati)); }
   };
   const compila = () => {
     const r = ricercaScelta();
@@ -1134,7 +1149,7 @@ function mostraCerca() {
     };
     $("#csParole").value = p.parole; $("#csEscludi").value = p.escludi; $("#csMin").value = p.min; $("#csMax").value = p.max;
     $("#csZona").value = p.zona; $("#csOrdine").value = p.ordine; $("#csConsegna").value = p.consegna ?? "tutti"; $("#csNote").value = p.note;
-    const siti = sitiScelti(p); $("#csSubito").checked = siti.includes("subito"); $("#csFacebook").checked = siti.includes("facebook"); $("#csVinted").checked = siti.includes("vinted");
+    const siti = sitiScelti(p); $("#csSubito").checked = siti.includes("subito"); $("#csFacebook").checked = siti.includes("facebook"); $("#csVinted").checked = siti.includes("vinted"); $("#csEbay").checked = siti.includes("ebay");
     aggiorna();
   };
   $("#csRicerca").onchange = compila;
@@ -1161,7 +1176,7 @@ function mostraCerca() {
   el.querySelectorAll("input:not(#csSopraRif), select:not(#csRicerca)").forEach((x) => (x.oninput = x.onchange = aggiorna));
   $("#csClaude").onclick = async () => {
     if (!lista.length && !$("#csParole").value.trim()) return alert("Scrivi cosa cercare.");
-    if (!lista.length && !$("#csSubito").checked && !$("#csFacebook").checked && !$("#csVinted").checked) return alert("Scegli almeno un sito.");
+    if (!vociDaChiedere().some((v) => sitiClaude(v.p).length)) return alert(lista.length || $("#csEbay").checked ? "Hai scelto solo eBay: usa \"Cerca su eBay ora\", non serve Claude." : "Scegli almeno un sito.");
     const testo = richiestaPerClaude(vociDaChiedere());
     try {
       await navigator.clipboard.writeText(testo);
@@ -1171,6 +1186,26 @@ function mostraCerca() {
       $("#csEsito").textContent = "Non riesco a copiare da solo: copia il testo qui sotto e incollalo nella chat del progetto.";
     }
     window.open(CHAT_PROGETTO, "_blank", "noopener");
+  };
+  // eBay: ricerca completa dal server (funzione cerca-ebay del thread avvisi), un componente alla volta
+  $("#csEbayOra").onclick = async (e) => {
+    const voci = vociDaChiedere().filter((v) => sitiScelti(v.p).includes("ebay"));
+    if (!voci.length) return alert("Spunta eBay tra i siti.");
+    if (voci.some((v) => !v.ricerca)) return alert("Su eBay si cerca solo per un componente del gestionale: sceglilo dal menu.");
+    e.target.disabled = true;
+    const righe = [];
+    for (const [i, { p, ricerca }] of voci.entries()) {
+      $("#csEsito").textContent = `eBay: ricerca in corso per ${ricerca.nome} (${i + 1} di ${voci.length}), può durare fino a un minuto…`;
+      const { data, error } = await db.functions.invoke("cerca-ebay", { method: "POST", body: {
+        ricerca_id: ricerca.id, min: Number(p.min) || null, max: Number(p.max) || null,
+        parole: paroleDivise(p), escludi: p.escludi.split(",").map((x) => x.trim()).filter(Boolean),
+      } });
+      righe.push(error ? `${ricerca.nome}: errore (${error.message})`
+        : `${ricerca.nome}${data?.max ? ` (${data.min ?? 0}-${data.max} €)` : ""}: ${data?.trovati ?? 0} trovati, ${data?.nuovi ?? 0} nuovi, ${data?.aggiornati ?? 0} prezzi aggiornati, ${data?.non_disponibili ?? 0} non più disponibili${data?.errori?.length ? ` (problemi: ${[].concat(data.errori).join(", ")})` : ""}`);
+    }
+    $("#csEsito").textContent = "eBay ✓ " + righe.join(" · ") + ". I nuovi sono in Offerte.";
+    e.target.disabled = false;
+    mostraOfferte();
   };
   disegnaLista();
   compila();
