@@ -136,6 +136,14 @@ let modelli = [];
 let impostazioni = { budget_mensile: 1000, ricarico_pc_percento: 10, margine_minimo: 150 };
 let filtroStato = "attivi";
 let filtroRicerca = "";
+let vistaOfferte = "convenienti";
+const eAsta = (a) => a.tipo === "asta";
+function quantoManca(t) {
+  const ms = new Date(t) - Date.now();
+  if (ms <= 0) return "finita";
+  const min = Math.round(ms / 6e4), h = Math.floor(min / 60), g = Math.floor(h / 24);
+  return g ? `${g} g ${h % 24} h` : h ? `${h} h ${min % 60} min` : `${min} min`;
+}
 const AVVISO = "avviso ricerca"; // righe create dalle email di Subito: dicono solo quanti annunci nuovi ci sono
 
 // ------------------------------------------------------------ login
@@ -187,6 +195,17 @@ async function mostraOfferte() {
     db.from("annunci").select("titolo, ricerca_id, trovato_il").eq("tipo", AVVISO).gte("trovato_il", dal.toISOString()),
   ]);
   const nomeRicerca = Object.fromEntries(ricerche.map((r) => [r.id, r.nome]));
+  const rif = Object.fromEntries(ricerche.map((r) => [r.id, Number(r.prezzo_rif)]));
+  // Convenienza = quanto sotto il riferimento, spedizione inclusa
+  const sconto = (a) => a.sconto_pct != null ? Number(a.sconto_pct) : a.totale != null && rif[a.ricerca_id] ? (1 - a.totale / rif[a.ricerca_id]) * 100 : null;
+  const tutti = annunci ?? [];
+  const VISTE = {
+    convenienti: ["💰 Più convenienti", tutti.filter((a) => !eAsta(a) && a.totale != null).sort((a, b) => (sconto(b) ?? -999) - (sconto(a) ?? -999))],
+    aste: ["🔨 Aste", tutti.filter((a) => eAsta(a) && !(a.scade_il && new Date(a.scade_il) < Date.now()))
+      .sort((a, b) => (a.scade_il ? new Date(a.scade_il) : Infinity) - (b.scade_il ? new Date(b.scade_il) : Infinity))],
+    tutte: ["Tutte, dalle più recenti", tutti],
+  };
+  const [, lista] = VISTE[vistaOfferte];
   const el = $("#tab-offerte");
   el.innerHTML = `
     <div class="filtri">
@@ -196,11 +215,18 @@ async function mostraOfferte() {
       </select>
       <select id="filtroRicerca"><option value="">Tutti i componenti</option>
         ${ricerche.map((r) => `<option value="${r.id}" ${String(r.id) === filtroRicerca ? "selected" : ""}>${esc(r.nome)}</option>`).join("")}</select>
-      <span class="meta">${annunci?.length ?? 0} prodotti</span>
     </div>
+    <div class="filtri">
+      ${Object.entries(VISTE).map(([k, [t, l]]) => `<button class="b ${k === vistaOfferte ? "p" : ""}" data-vista="${k}">${t} (${l.length})</button>`).join("")}
+    </div>
+    <p class="meta">${{
+      convenienti: "Offerte a prezzo fisso, dalla più conveniente: conta quanto costano sotto il prezzo di riferimento, spedizione inclusa. Le aste sono a parte, perché il prezzo può ancora salire.",
+      aste: "Aste in corso, da quella che finisce prima. Il prezzo è l'offerta attuale e può ancora salire.",
+      tutte: "Tutti i prodotti trovati, dal più recente.",
+    }[vistaOfferte]}</p>
     ${error ? `<div class="card err">${esc(error.message)}</div>` : ""}
-    ${!annunci?.length ? `<div class="card vuoto">Nessun prodotto per ora. Usa la pagina "Cerca su Subito" e "Chiedi a Claude": i prodotti trovati compaiono qui.</div>` : ""}
-    ${(annunci ?? []).map((a) => `
+    ${!lista.length ? `<div class="card vuoto">${vistaOfferte === "aste" ? "Nessuna asta in corso tra le offerte trovate." : `Nessun prodotto per ora. Usa la pagina "Cerca su Subito" e "Chiedi a Claude": i prodotti trovati compaiono qui.`}</div>` : ""}
+    ${lista.map((a) => `
       <div class="card stato-${a.stato}">
         <div class="riga">
           <div class="info">
@@ -212,10 +238,13 @@ async function mostraOfferte() {
             </div>
           </div>
           <div>
+            ${eAsta(a) ? `<div class="meta" style="text-align:right">offerta attuale${a.num_offerte != null ? ` · ${a.num_offerte} offerte` : ""}</div>` : ""}
             <div class="prezzo">${a.totale == null ? "prezzo ?" : euro(a.totale)}</div>
             ${a.prezzo == null ? `<div class="meta" style="text-align:right">da vedere sull'app</div>` : `
             <div class="meta" style="text-align:right">${euro(a.prezzo)} + ${a.spedizione == null ? "sped. ?" : euro(a.spedizione) + " sped."}</div>
-            <div class="sconto" style="text-align:right">−${Math.round(a.sconto_pct)}% sul riferimento</div>`}
+            ${sconto(a) == null ? "" : sconto(a) >= 0 ? `<div class="sconto" style="text-align:right">−${Math.round(sconto(a))}% sul riferimento · risparmi ${euro(rif[a.ricerca_id] - a.totale)}</div>`
+              : `<div class="meta neg" style="text-align:right">+${Math.round(-sconto(a))}% sopra il riferimento</div>`}`}
+            ${eAsta(a) && a.scade_il ? `<div class="meta ${new Date(a.scade_il) - Date.now() < 36e5 ? "neg" : "att"}" style="text-align:right">⏱️ finisce tra ${quantoManca(a.scade_il)} (${quando(a.scade_il)})</div>` : ""}
           </div>
         </div>
         <div class="azioni" data-fonte="${esc(a.fonte)}" data-id="${esc(a.id_esterno)}">
@@ -227,10 +256,11 @@ async function mostraOfferte() {
       </div>`).join("")}`;
   $("#filtroStato").onchange = (e) => { filtroStato = e.target.value; mostraOfferte(); };
   $("#filtroRicerca").onchange = (e) => { filtroRicerca = e.target.value; mostraOfferte(); };
+  el.querySelectorAll("[data-vista]").forEach((b) => b.onclick = () => { vistaOfferte = b.dataset.vista; mostraOfferte(); });
   el.insertAdjacentHTML("beforeend", tabellaAvvisi(avvisi ?? []));
   el.querySelectorAll(".azioni button").forEach((b) => b.onclick = () => {
     const box = b.parentElement;
-    cambiaStato(box.dataset.fonte, box.dataset.id, b.dataset.az, annunci.find((x) => x.fonte === box.dataset.fonte && x.id_esterno === box.dataset.id));
+    cambiaStato(box.dataset.fonte, box.dataset.id, b.dataset.az, tutti.find((x) => x.fonte === box.dataset.fonte && x.id_esterno === box.dataset.id));
   });
 }
 
