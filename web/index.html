@@ -1189,8 +1189,8 @@ function mostraCerca() {
   };
   // eBay: ricerca completa dal server (funzione cerca-ebay del thread avvisi), un componente alla volta
   $("#csEbayOra").onclick = async (e) => {
-    const voci = vociDaChiedere().filter((v) => sitiScelti(v.p).includes("ebay"));
-    if (!voci.length) return alert("Spunta eBay tra i siti.");
+    // Il pulsante è già la scelta di eBay: cerca tutti i componenti in lista (o quello qui sopra), qualunque sito avessero quando li hai aggiunti
+    const voci = vociDaChiedere();
     if (voci.some((v) => !v.ricerca)) return alert("Su eBay si cerca solo per un componente del gestionale: sceglilo dal menu.");
     e.target.disabled = true;
     const righe = [];
