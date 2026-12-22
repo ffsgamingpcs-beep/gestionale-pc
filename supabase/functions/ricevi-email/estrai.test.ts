@@ -19,3 +19,15 @@ assert.equal(c.length, 2);
 assert.deepEqual(c.map((x) => [x.id_esterno, x.prezzo, x.titolo]), [["587654321", 290, "RTX 3080 MSI Gaming X"], ["512345678", 160, "Ryzen 7 5800X3D come nuovo"]]);
 assert.equal(c[0].fonte, "subito");
 console.log("tutti i test passati");
+
+import { avvisoSubito } from "./estrai.ts";
+const email = `<div>Prezzo (€)</div><div><mj-raw>fino a 100</mj-raw></div>
+<a href="https://www.subito.it/annunci-italia/vendita/informatica/?kxconfid=u2p484vrw&amp;order=datedesc&amp;pe=100&amp;q=scheda+madre+B550&amp;utm_campaign=x&amp;utm_source=knocker" style="x" target="_blank">Vedi i nuovi annunci</a>`;
+const av = avvisoSubito(email, "Scheda Madre B550 in Tutta Italia ha 1 nuovo annuncio per te")!;
+assert.equal(av.testo, "scheda madre B550");
+assert.equal(av.nuovi, 1);
+assert.equal(av.prezzoMax, 100);
+assert.equal(av.url, "https://www.subito.it/annunci-italia/vendita/informatica/?order=datedesc&pe=100&q=scheda+madre+B550");
+assert.equal(avvisoSubito(email, "Ram Ddr5 in Tutta Italia ha 10+ nuovi annunci per te")!.nuovi, 10);
+assert.equal(avvisoSubito(email, "526048 è il tuo codice di verifica"), null);
+console.log("avviso subito ok");

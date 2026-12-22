@@ -69,3 +69,25 @@ export function corrisponde(titolo: string, query: string): boolean {
       : parole.has(g)
   );
 }
+
+export interface AvvisoRicerca { testo: string; nuovi: number; prezzoMax: number | null; url: string }
+
+/** Le email di Subito non contengono gli annunci: solo il nome della ricerca salvata,
+ *  quanti annunci nuovi ci sono e il link "Vedi i nuovi annunci" alla ricerca. */
+export function avvisoSubito(html: string, oggetto: string): AvvisoRicerca | null {
+  const o = oggetto.match(/^(.*?) in .*? ha (\d+)\+? nuov[oi] annunc/i);
+  const link = html.match(/<a\b[^>]*href\s*=\s*["'](https:\/\/www\.subito\.it\/annunci-[^"']+)["'][^>]*>\s*Vedi i nuovi annunci/i)
+    ?? html.match(/href\s*=\s*["'](https:\/\/www\.subito\.it\/annunci-[^"']+)["']/i);
+  if (!o || !link) return null;
+  const u = new URL(decodifica(link[1]));
+  for (const k of [...u.searchParams.keys()]) if (k.startsWith("utm_") || k === "kxconfid") u.searchParams.delete(k);
+  const url = u.toString();
+  const q = u.searchParams.get("q");
+  const prezzo = soloTesto(html).match(/Prezzo \(€\)\s*fino a ([\d.]+)/i);
+  return {
+    testo: q ?? o[1],
+    nuovi: Number(o[2]),
+    prezzoMax: prezzo ? Number(prezzo[1].replace(/\./g, "")) : null,
+    url,
+  };
+}
