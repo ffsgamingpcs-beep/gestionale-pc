@@ -1488,6 +1488,23 @@ async function mostraRicerche() {
         <button class="b" id="pushProva">Invia notifica di prova</button>
         <span class="meta" id="pushEsito"></span>
       </div>
+      <div class="filtri">
+        <span class="meta">Store:</span>
+        ${[["ebay", "eBay"], ["subito", "Subito"], ["facebook", "Facebook"], ["vinted", "Vinted"]].map(([k, n]) =>
+          `<label><input type="checkbox" data-push-fonte="${k}" ${(impostazioni.push_fonti ?? ["ebay", "subito", "facebook", "vinted"]).includes(k) ? "checked" : ""}> ${n}</label>`).join("")}
+      </div>
+      <div class="filtri">
+        <span class="meta">Tipi:</span>
+        ${[["offerta", "Compralo subito"], ["asta", "Aste"], ["bundle", "Bundle"], ["avviso", "Avvisi Subito senza prezzo"]].map(([k, n]) =>
+          `<label><input type="checkbox" data-push-tipo="${k}" ${(impostazioni.push_tipi ?? ["offerta", "bundle"]).includes(k) ? "checked" : ""}> ${n}</label>`).join("")}
+        <label>Sconto minimo <input type="number" id="pushSconto" min="0" max="90" value="${impostazioni.push_sconto_min ?? 0}" style="width:60px"> % sul riferimento</label>
+      </div>
+      <details id="pushComponenti"><summary class="meta">Componenti per cui ricevere notifiche (${ricerche.filter((r) => r.push_attivo !== false).length} di ${ricerche.length})</summary>
+        <div class="azioni" style="margin:6px 0"><button class="b" data-push-tutti="1">Tutti</button><button class="b" data-push-tutti="0">Nessuno</button></div>
+        ${perGruppo(ricerche).map(([g, l]) => `<div style="margin-top:6px"><b>${esc(g)}</b></div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:2px 12px">
+          ${l.map((r) => `<label><input type="checkbox" data-push-ric="${r.id}" ${r.push_attivo !== false ? "checked" : ""}> ${esc(r.nome)}</label>`).join("")}</div>`).join("")}
+      </details>
     </div>
     <p class="meta">Avvisa solo per offerte sotto il prezzo massimo, spedizione inclusa. In <b>Auto</b> riferimento e massimo sono legati: se cambi uno, l'altro si aggiorna (massimo = riferimento meno ${pct}%). In <b>Manuale</b> i due prezzi sono indipendenti.</p>
     <table>
@@ -1533,6 +1550,25 @@ async function mostraRicerche() {
     if (error) { e.target.checked = !e.target.checked; return alert("Errore: " + error.message); }
     impostazioni.push_attive = e.target.checked;
   };
+  const salvaPushImp = async (campo, valore) => {
+    const { error } = await db.from("impostazioni").update({ [campo]: valore }).eq("id", 1);
+    if (error) { alert("Errore: " + error.message); return mostraRicerche(); }
+    impostazioni[campo] = valore;
+  };
+  const scelti = (attr) => [...document.querySelectorAll(`#tab-ricerche [${attr}]:checked`)].map((c) => c.getAttribute(attr));
+  document.querySelectorAll("#tab-ricerche [data-push-fonte]").forEach((c) => c.onchange = () => salvaPushImp("push_fonti", scelti("data-push-fonte")));
+  document.querySelectorAll("#tab-ricerche [data-push-tipo]").forEach((c) => c.onchange = () => salvaPushImp("push_tipi", scelti("data-push-tipo")));
+  $("#pushSconto").onchange = (e) => { const v = Number(e.target.value); if (v >= 0 && v <= 90) salvaPushImp("push_sconto_min", v); else alert("Scrivi uno sconto tra 0 e 90."); };
+  const salvaPushRic = async (ids, valore) => {
+    const { error } = await db.from("ricerche").update({ push_attivo: valore }).in("id", ids);
+    if (error) return alert("Errore: " + error.message);
+    ricerche.filter((r) => ids.includes(r.id)).forEach((r) => (r.push_attivo = valore));
+    const aperto = $("#pushComponenti").open;
+    await mostraRicerche();
+    $("#pushComponenti").open = aperto;
+  };
+  document.querySelectorAll("#tab-ricerche [data-push-ric]").forEach((c) => c.onchange = () => salvaPushRic([Number(c.dataset.pushRic)], c.checked));
+  document.querySelectorAll("#tab-ricerche [data-push-tutti]").forEach((b) => b.onclick = () => salvaPushRic(ricerche.map((r) => r.id), b.dataset.pushTutti === "1"));
   $("#pushIscrivi").onclick = async (e) => {
     e.target.disabled = true;
     $("#pushEsito").textContent = "Attivazione in corso…";
