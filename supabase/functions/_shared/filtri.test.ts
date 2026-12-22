@@ -15,3 +15,12 @@ const a = daEbay({ itemId: "v1|9|0", title: "X", price: { value: "50.00" }, curr
   buyingOptions: ["AUCTION"], shippingOptions: [{ shippingCost: { value: "5.5" } }], itemLocation: { city: "Roma", country: "IT" } });
 assert.equal(a.prezzo, 20); assert.equal(a.spedizione, 5.5); assert.equal(a.tipo, "asta"); assert.equal(a.luogo, "Roma, IT");
 console.log("tutti i test passati");
+{
+  const imp2 = { sconto_minimo_percento: 15, includi_aste: false, parole_escluse_globali: ["non testato"] };
+  const r2 = { id: 1, nome: "x", query: "ddr5 16gb", escludi: ["so-dimm", "ti"], prezzo_max: 200, prezzo_rif: 220 };
+  const a2 = (titolo: string) => ({ fonte: "ebay", id_esterno: "1", titolo, prezzo: 150, spedizione: 0, condizione: "", tipo: "", venditore: "", luogo: "", url: "" });
+  if (valuta(a2("Kingston 16GB DDR5 SO-DIMM"), r2, imp2) !== null) throw new Error("so-dimm");
+  if (valuta(a2("RAM 16GB DDR5 non testato"), r2, imp2) !== null) throw new Error("frase");
+  if (valuta(a2("Corsair Vengeance titanium 16GB DDR5"), r2, imp2) === null) throw new Error("titanium");
+  console.log("escluse ok");
+}

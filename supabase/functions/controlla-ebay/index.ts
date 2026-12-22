@@ -6,6 +6,7 @@
 // SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY sono forniti da Supabase.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { daEbay, type Impostazioni, type Ricerca, valuta } from "../_shared/filtri.ts";
+import { corrisponde } from "../ricevi-email/estrai.ts";
 
 const EBAY_TOKEN_URL = "https://api.ebay.com/identity/v1/oauth2/token";
 const EBAY_SEARCH_URL = "https://api.ebay.com/buy/browse/v1/item_summary/search";
@@ -64,6 +65,8 @@ Deno.serve(async (req) => {
     try {
       const righe = [];
       for (const a of await cercaEbay(token, r, imp as Impostazioni)) {
+        // eBay cerca in modo largo (es. "3080" in un giocattolo): il titolo deve contenere tutte le parole della ricerca
+        if (!corrisponde(a.titolo, r.query)) continue;
         const v = valuta(a, r, imp as Impostazioni);
         if (v) righe.push({ ...a, ...v, ricerca_id: r.id });
       }
