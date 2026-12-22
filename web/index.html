@@ -984,6 +984,7 @@ async function mostraMercato() {
         <button class="b" id="mkTutti">Seleziona tutti</button>
         <button class="b" id="mkVecchi">Seleziona quelli non controllati da 30 giorni</button>
         <button class="b p" id="mkClaude">🤖 Chiedi a Claude</button>
+        <button class="b" id="mkRicalcola" title="Rifà subito la proposta automatica sugli annunci eBay attivi">⚙️ Ricalcola proposte automatiche</button>
         <span class="meta" id="mkEsito"></span>
       </div>
       <label class="meta" style="display:block;margin-top:8px"><input type="checkbox" id="mkBuilder" checked> Quando applico, aggiorna anche il valore usato nel catalogo del builder</label>
@@ -992,7 +993,9 @@ async function mostraMercato() {
       <tr><th></th><th>Componente</th><th>Riferimento attuale</th><th>eBay venduti</th><th>eBay in vendita</th><th>Subito</th><th>Amazon nuovo</th><th>Proposto</th><th></th></tr>
       ${ricerche.map((r) => {
         const a = ultima[r.id];
-        const proposta = a?.stato === "proposta";
+        // Proposta automatica con meno di 5 annunci: il server rimette il riferimento attuale, non è una vera proposta
+        const pochi = a?.origine === "server" && ((a.ebay_in_vendita_n ?? 0) < 5 || /troppo poch/i.test(a.note ?? ""));
+        const proposta = a?.stato === "proposta" && !pochi;
         const diff = a ? a.rif_proposto - r.prezzo_rif : 0;
         return `<tr data-id="${r.id}">
           <td><input type="checkbox" data-sel="${r.id}"></td>
@@ -1006,7 +1009,8 @@ async function mostraMercato() {
           <td>${!a ? "" : proposta
             ? `<input type="number" data-proposto="${a.id}" value="${a.rif_proposto}" style="width:85px"><div class="meta">${diff ? `${diff > 0 ? "+" : ""}${euro(diff)} · ` : ""}correggi se serve</div>`
             : `<b>${euro(a.rif_applicato ?? a.rif_proposto)}</b>`}
-            ${a?.origine === "server" ? `<div class="meta att">da prezzi richiesti, non venduti</div>` : ""}</td>
+            ${pochi ? `<span class="meta">dati insufficienti (${a.ebay_in_vendita_n ?? 0} annunci)</span>` : ""}
+            ${a?.origine === "server" && !pochi ? `<div class="meta att">da prezzi richiesti, non venduti</div>` : ""}</td>
           <td style="white-space:nowrap">${proposta ? `<button class="b p" data-applica="${a.id}">Applica</button> <button class="b" data-scarta="${a.id}">Scarta</button>` : ""}
             ${a ? `<details><summary class="meta">dettagli</summary><div class="meta" style="max-width:280px;white-space:normal">${esc(a.note ?? "")}
               ${(a.fonti ?? []).map((f) => f?.url && /^https:\/\//.test(f.url) ? `<br><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.sito ?? "fonte")}</a>` : "").join("")}</div></details>` : ""}</td>
@@ -1020,6 +1024,13 @@ async function mostraMercato() {
     const a = ultima[c.dataset.sel];
     c.checked = !a || Date.now() - new Date(a.creata_il) > 30 * 864e5;
   });
+  $("#mkRicalcola").onclick = async (e) => {
+    e.target.disabled = true;
+    $("#mkEsito").textContent = "Calcolo in corso, può volerci un minuto…";
+    const { error } = await db.functions.invoke("analisi-prezzi", { method: "POST" });
+    if (!error) await mostraMercato(); else e.target.disabled = false;
+    $("#mkEsito").textContent = error ? "Errore: " + error.message : "Proposte automatiche aggiornate.";
+  };
   $("#mkClaude").onclick = async () => {
     const s = scelti();
     if (!s.length) return alert("Spunta almeno un componente.");
