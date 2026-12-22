@@ -1,7 +1,7 @@
 // Edge Function Supabase: proposta settimanale dei prezzi di riferimento.
 // Per ogni ricerca attiva legge da eBay.it gli annunci USATI ATTIVI (prezzi richiesti, non di vendita:
 // i venduti non sono nell'API pubblica), anche quelli sopra il prezzo massimo, e salva in analisi_prezzi
-// la mediana e, come proposta, il primo quartile. Non cambia i riferimenti: li applica Francesco dal gestionale.
+// la mediana e, come proposta, la mediana meno impostazioni.rif_sotto_media_pct (2,5% di partenza). Non cambia i riferimenti: li applica Francesco dal gestionale.
 //
 // Lanciata ogni lunedì da pg_cron (header x-cron-secret) oppure dal gestionale da un utente autenticato.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -94,6 +94,7 @@ Deno.serve(async (req) => {
   }
   const righe = [];
   const errori: string[] = [];
+  const sotto = Number((imp as { rif_sotto_media_pct?: number })?.rif_sotto_media_pct ?? 2.5);
   for (const r of (ricerche ?? []) as Ricerca[]) {
     try {
       const { mediana, usati, quartile } = medianaPulita(await prezziInVendita(token, r, imp as Impostazioni));
@@ -105,12 +106,11 @@ Deno.serve(async (req) => {
         ebay_in_vendita_n: usati,
         rif_attuale: r.prezzo_rif,
         // con pochi annunci la proposta resta uguale al riferimento attuale (la colonna non accetta vuoti)
-        // gli annunci che restano invenduti a lungo alzano la mediana dei prezzi richiesti:
-        // come proposta si usa il primo quartile, più vicino ai prezzi a cui l'usato si vende
-        rif_proposto: bastano ? Math.round(quartile! / 5) * 5 : r.prezzo_rif,
+        // proposta = mediana ripulita meno la percentuale scelta da Francesco, arrotondata all'euro
+        rif_proposto: bastano ? Math.round(mediana! * (1 - sotto / 100)) : r.prezzo_rif,
         stato: "proposta",
         note: bastano
-          ? `Prezzi RICHIESTI (non di vendita) di ${usati} annunci usati attivi su eBay.it dall'Italia, spedizione inclusa: mediana ${mediana} €, proposta = primo quartile ${quartile} € arrotondato. Controlla i venduti prima di applicare.`
+          ? `Prezzi RICHIESTI (non di vendita) di ${usati} annunci usati attivi su eBay.it dall'Italia, spedizione inclusa: mediana ${mediana} € (primo quartile ${quartile} €), proposta = mediana meno ${sotto}%. Controlla i venduti prima di applicare.`
           : `Solo ${usati} annunci usati attivi su eBay.it: troppo pochi per una proposta, riferimento lasciato invariato.`,
       });
     } catch (e) {
