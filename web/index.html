@@ -786,11 +786,23 @@ const ZONE = {
 
 const CONSEGNE = { tutti: "Ritiro a mano e spedizione", ritiro: "Solo ritiro a mano", spedizione: "Solo spedizione" };
 
+// Subito cerca tutte le parole insieme: le alternative vanno in ricerche separate, divise da "|".
+// "ryzen 7 (5700x3d, 5800x3d)" diventa "5700x3d | 5800x3d": una sigla di modello basta da sola,
+// così si trovano anche gli annunci che non scrivono "ryzen 7". "alimentatore (750w, 850w) gold" resta completo.
+function alternative(query) {
+  const m = /^(.*?)\(([^)]*)\)(.*)$/.exec(query ?? "");
+  if (!m) return [query.trim()];
+  const sigla = (x) => /\d/.test(x) && /[a-z]/i.test(x) && x.length >= 5;
+  return m[2].split(",").map((x) => x.trim()).filter(Boolean)
+    .map((x) => (sigla(x) ? x : `${m[1]} ${x} ${m[3]}`).replace(/\s+/g, " ").trim());
+}
+const paroleDivise = (p) => p.parole.split("|").map((x) => x.trim()).filter(Boolean);
+
 // Ritiro a mano: annunci della zona scelta. Spedizione: annunci spedibili da tutta Italia (filtro shp di Subito).
-function linkSubito(p, modo) {
+function linkSubito(p, modo, parole = p.parole) {
   const [regione, provincia] = (modo === "spedizione" ? "italia" : p.zona).split("/");
   const percorso = `https://www.subito.it/annunci-${regione}/vendita/informatica/${provincia ? provincia + "/" : ""}`;
-  const q = new URLSearchParams({ q: p.parole.trim() });
+  const q = new URLSearchParams({ q: parole.trim() });
   if (p.min) q.set("ps", p.min);
   if (p.max) q.set("pe", p.max);
   if (modo === "spedizione") q.set("shp", "true");
@@ -798,9 +810,13 @@ function linkSubito(p, modo) {
   return percorso + "?" + q.toString();
 }
 
+// Un link per ogni alternativa e per ogni tipo di consegna: [url, etichetta]
 function linkDaUsare(p) {
-  return p.consegna === "tutti" ? [["ritiro", "Ritiro a mano"], ["spedizione", "Con spedizione"]]
-    : [[p.consegna, p.consegna === "ritiro" ? "Ritiro a mano" : "Con spedizione"]];
+  const modi = p.consegna === "tutti" ? [["ritiro", "ritiro a mano"], ["spedizione", "con spedizione"]]
+    : [[p.consegna, p.consegna === "ritiro" ? "ritiro a mano" : "con spedizione"]];
+  const alt = paroleDivise(p);
+  return alt.flatMap((parole) => modi.map(([modo, nome]) =>
+    [linkSubito(p, modo, parole), [alt.length > 1 ? parole : "", modi.length > 1 ? nome : ""].filter(Boolean).join(", ")]));
 }
 
 function richiestaPerClaude(p, ricerca) {
@@ -808,7 +824,7 @@ function richiestaPerClaude(p, ricerca) {
   return [
     `Ricerca Subito per il gestionale`,
     `Componente: ${ricerca ? ricerca.nome + ` (ricerca n. ${ricerca.id})` : "ricerca personalizzata"}`,
-    ...links.map(([modo, nome]) => `Link (${nome.toLowerCase()}): ${linkSubito(p, modo)}`),
+    ...links.map(([url, nome]) => `Link${nome ? ` (${nome})` : ""}: ${url}`),
     `Parole da cercare: ${p.parole}`,
     `Escludi annunci che contengono: ${p.escludi || "nessuna parola"}`,
     `Prezzo: ${p.min ? "da " + p.min + " € " : ""}fino a ${p.max || "?"} € spedizione inclusa`,
@@ -821,7 +837,7 @@ function richiestaPerClaude(p, ricerca) {
 }
 
 function mostraCerca() {
-  const salvati = JSON.parse(localStorage.getItem("cercaSubito") || "{}");
+  const salvati = JSON.parse(localStorage.getItem("cercaSubito2") || "{}");
   const el = $("#tab-cerca");
   el.innerHTML = `
     <div class="card">
@@ -834,7 +850,7 @@ function mostraCerca() {
         </select>
       </div>
       <div class="filtri">
-        <label style="flex:1;min-width:220px">Parole da cercare<br><input id="csParole" style="width:100%" placeholder="es. rtx 4070 super"></label>
+        <label style="flex:1;min-width:220px">Parole da cercare (alternative separate da | )<br><input id="csParole" style="width:100%" placeholder="es. rtx 4070 super"></label>
         <label style="flex:1;min-width:220px">Parole da escludere (separate da virgola)<br><input id="csEscludi" style="width:100%" placeholder="es. laptop, rotta, ricambi"></label>
       </div>
       <div class="filtri">
@@ -865,15 +881,15 @@ function mostraCerca() {
     $("#csAnteprima").textContent = richiestaPerClaude(p, ricercaScelta());
     $("#csZona").disabled = p.consegna === "spedizione";
     // Un pulsante per ogni ricerca da aprire (con "tutti e 2" sono due)
-    $("#csApri").innerHTML = linkDaUsare(p).map(([modo, nome]) =>
-      `<a class="b" style="text-decoration:none;display:inline-block;margin-right:6px" target="_blank" rel="noopener" href="${esc(linkSubito(p, modo))}">↗️ Apri su Subito${linkDaUsare(p).length > 1 ? ": " + nome.toLowerCase() : ""}</a>`).join("");
+    $("#csApri").innerHTML = linkDaUsare(p).map(([url, nome]) =>
+      `<a class="b" style="text-decoration:none;display:inline-block;margin:0 6px 6px 0" target="_blank" rel="noopener" href="${esc(url)}">↗️ Subito${nome ? ": " + esc(nome) : ""}</a>`).join("");
     const sel = $("#csRicerca").value;
-    if (sel) { salvati[sel] = leggi(); localStorage.setItem("cercaSubito", JSON.stringify(salvati)); }
+    if (sel) { salvati[sel] = leggi(); localStorage.setItem("cercaSubito2", JSON.stringify(salvati)); }
   };
   const compila = () => {
     const r = ricercaScelta();
     const p = (r && salvati[r.id]) || {
-      parole: r ? r.query.replace(/[(),]/g, " ").replace(/\s+/g, " ").trim() : "",
+      parole: r ? alternative(r.query).join(" | ") : "",
       escludi: r ? (r.escludi ?? []).join(", ") : "",
       min: "", max: r ? r.prezzo_max : "", zona: "veneto/verona", ordine: "priceasc", consegna: "tutti", note: "",
     };
