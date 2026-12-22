@@ -139,7 +139,7 @@ let ricerche = [];
 const GRUPPI = ["Schede video", "Processori", "Schede madri", "RAM DDR4 desktop", "RAM DDR5 desktop", "RAM portatile", "SSD", "Alimentatori", "Case", "Dissipatori", "Altro"];
 function gruppoRicerca(r) {
   if (r.categoria === "ram") {
-    const t = `${r.nome} ${r.query ?? ""}`.toLowerCase();
+    const t = `${r.nome} ${r.query ?? ""} ${r.memoria ?? ""} ${r.formato ?? ""}`.toLowerCase();
     if (/laptop|sodimm|portatil/.test(t)) return "RAM portatile";
     return /ddr5/.test(t) ? "RAM DDR5 desktop" : "RAM DDR4 desktop";
   }
@@ -352,10 +352,8 @@ async function cambiaStato(fonte, id, stato, annuncio) {
 // ------------------------------------------------------------ magazzino
 const nomeModello = (id) => modelli.find((m) => m.id === id)?.nome;
 const opzioniModelli = (sel, categoria) => `<option value="">— scegli dal catalogo —</option>` +
-  Object.entries(CATEGORIE).map(([k, v]) => {
-    const lista = modelli.filter((m) => m.categoria === k && (!categoria || categoria === k));
-    return lista.length ? `<optgroup label="${v}">${lista.map((m) => `<option value="${m.id}" ${m.id === sel ? "selected" : ""}>${esc(m.nome)}</option>`).join("")}</optgroup>` : "";
-  }).join("");
+  perGruppo(ordinaRicerche(modelli.filter((m) => !categoria || m.categoria === categoria))).map(([g, lista]) =>
+    `<optgroup label="${esc(g)}">${lista.map((m) => `<option value="${m.id}" ${m.id === sel ? "selected" : ""}>${esc(m.nome)}</option>`).join("")}</optgroup>`).join("");
 
 let componenti = [];
 async function mostraMagazzino() {
