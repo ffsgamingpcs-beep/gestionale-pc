@@ -135,6 +135,8 @@ let ricerche = [];
 let modelli = [];
 let impostazioni = { budget_mensile: 1000, ricarico_pc_percento: 10, margine_minimo: 150 };
 let filtroStato = "attivi";
+let filtroRicerca = "";
+const AVVISO = "avviso ricerca"; // righe create dalle email di Subito: dicono solo quanti annunci nuovi ci sono
 
 // ------------------------------------------------------------ login
 async function avvia() {
@@ -174,10 +176,16 @@ async function caricaTutto() {
 
 // ------------------------------------------------------------ offerte
 async function mostraOfferte() {
-  let q = db.from("annunci").select("*").order("trovato_il", { ascending: false }).limit(200);
+  // Solo prodotti veri: le segnalazioni delle email di Subito vanno nel conteggio giornaliero qui sotto
+  let q = db.from("annunci").select("*").or(`tipo.is.null,tipo.neq.${AVVISO}`).order("trovato_il", { ascending: false }).limit(200);
+  if (filtroRicerca) q = q.eq("ricerca_id", filtroRicerca);
   if (filtroStato === "attivi") q = q.in("stato", ["nuovo", "interessante"]);
   else if (filtroStato !== "tutti") q = q.eq("stato", filtroStato);
-  const { data: annunci, error } = await q;
+  const dal = new Date(Date.now() - 6 * 864e5); dal.setHours(0, 0, 0, 0);
+  const [{ data: annunci, error }, { data: avvisi }] = await Promise.all([
+    q,
+    db.from("annunci").select("titolo, ricerca_id, trovato_il").eq("tipo", AVVISO).gte("trovato_il", dal.toISOString()),
+  ]);
   const nomeRicerca = Object.fromEntries(ricerche.map((r) => [r.id, r.nome]));
   const el = $("#tab-offerte");
   el.innerHTML = `
@@ -186,10 +194,12 @@ async function mostraOfferte() {
         ${[["attivi", "Da valutare"], ["interessante", "Interessanti"], ["comprato", "Comprati"], ["scartato", "Scartati"], ["tutti", "Tutti"]]
           .map(([v, t]) => `<option value="${v}" ${v === filtroStato ? "selected" : ""}>${t}</option>`).join("")}
       </select>
-      <span class="meta">${annunci?.length ?? 0} offerte · controllo automatico ogni 10 minuti</span>
+      <select id="filtroRicerca"><option value="">Tutti i componenti</option>
+        ${ricerche.map((r) => `<option value="${r.id}" ${String(r.id) === filtroRicerca ? "selected" : ""}>${esc(r.nome)}</option>`).join("")}</select>
+      <span class="meta">${annunci?.length ?? 0} prodotti</span>
     </div>
     ${error ? `<div class="card err">${esc(error.message)}</div>` : ""}
-    ${!annunci?.length ? `<div class="card vuoto">Nessuna offerta per ora. Le nuove compariranno qui da sole.</div>` : ""}
+    ${!annunci?.length ? `<div class="card vuoto">Nessun prodotto per ora. Usa la pagina "Cerca su Subito" e "Chiedi a Claude": i prodotti trovati compaiono qui.</div>` : ""}
     ${(annunci ?? []).map((a) => `
       <div class="card stato-${a.stato}">
         <div class="riga">
@@ -198,7 +208,7 @@ async function mostraOfferte() {
             <div class="meta">
               <span class="chip">${esc(FONTI[a.fonte] ?? a.fonte)}</span>
               <span class="chip">${esc(nomeRicerca[a.ricerca_id] ?? "")}</span>
-              ${esc(a.tipo)} · ${esc(a.condizione)} · ${esc(a.luogo)} · trovato ${quando(a.trovato_il)}
+              ${[a.tipo, a.condizione, a.luogo].filter(Boolean).map(esc).join(" · ")} · trovato ${quando(a.trovato_il)}
             </div>
           </div>
           <div>
@@ -216,10 +226,36 @@ async function mostraOfferte() {
         </div>
       </div>`).join("")}`;
   $("#filtroStato").onchange = (e) => { filtroStato = e.target.value; mostraOfferte(); };
+  $("#filtroRicerca").onchange = (e) => { filtroRicerca = e.target.value; mostraOfferte(); };
+  el.insertAdjacentHTML("beforeend", tabellaAvvisi(avvisi ?? []));
   el.querySelectorAll(".azioni button").forEach((b) => b.onclick = () => {
     const box = b.parentElement;
     cambiaStato(box.dataset.fonte, box.dataset.id, b.dataset.az, annunci.find((x) => x.fonte === box.dataset.fonte && x.id_esterno === box.dataset.id));
   });
+}
+
+// Conteggio giornaliero dei nuovi annunci segnalati dalle email di Subito, per ricerca salvata su Subito
+function tabellaAvvisi(avvisi) {
+  const giorni = [...Array(7)].map((_, i) => { const d = new Date(Date.now() - (6 - i) * 864e5); return d.toLocaleDateString("sv-SE"); });
+  const righe = {};
+  for (const a of avvisi) {
+    const m = /^(\d+)\s+nuov[oi] annunc[io].*?"(.+)"/i.exec(a.titolo ?? "");
+    if (!m) continue;
+    const nome = m[2].toLowerCase();
+    const giorno = new Date(a.trovato_il).toLocaleDateString("sv-SE");
+    righe[nome] ??= {};
+    righe[nome][giorno] = (righe[nome][giorno] ?? 0) + Number(m[1]);
+  }
+  const nomi = Object.keys(righe).sort();
+  const etichetta = (g) => new Date(g + "T12:00").toLocaleDateString("it-IT", { weekday: "short", day: "numeric" });
+  return `<h2 class="sez">📊 Avvisi di Subito: nuovi annunci al giorno</h2>
+    <p class="meta">Quanti annunci nuovi ti ha segnalato Subito via email per ogni tua ricerca salvata, negli ultimi 7 giorni. Non sono tutti gli annunci online, solo quelli nuovi delle email. Le email sembrano fermarsi a 10, quindi 10 può voler dire anche di più.</p>
+    ${!nomi.length ? `<div class="card vuoto">Nessun avviso di Subito negli ultimi 7 giorni.</div>` : `
+    <table>
+      <tr><th>Ricerca su Subito</th>${giorni.map((g) => `<th style="text-align:right">${etichetta(g)}</th>`).join("")}<th style="text-align:right">Totale</th></tr>
+      ${nomi.map((n) => `<tr><td>${esc(n)}</td>${giorni.map((g) => `<td style="text-align:right">${righe[n][g] ?? "·"}</td>`).join("")}
+        <td style="text-align:right"><b>${Object.values(righe[n]).reduce((t, x) => t + x, 0)}</b></td></tr>`).join("")}
+    </table>`}`;
 }
 
 async function cambiaStato(fonte, id, stato, annuncio) {
