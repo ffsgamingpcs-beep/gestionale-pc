@@ -94,9 +94,20 @@ Deno.serve(async (req) => {
       errori.push(String(e));
     }
   }
+  const esiti: Record<string, number> = {};
   if (righe.length) {
-    const { error } = await db.from("analisi_prezzi").insert(righe);
+    const { data: inserite, error } = await db.from("analisi_prezzi").insert(righe).select("id, note");
     if (error) errori.push(error.message);
+    // applicazione automatica: le regole (minimo annunci, variazione massima, deriva, Manuale, pausa)
+    // stanno nella funzione SQL applica_rif_auto, che fa tutto in una transazione
+    for (const riga of inserite ?? []) {
+      const { data: esito, error: e } = await db.rpc("applica_rif_auto", { p_analisi: riga.id });
+      if (e) { errori.push(e.message); continue; }
+      esiti[esito] = (esiti[esito] ?? 0) + 1;
+      if (esito !== "applicata") {
+        await db.from("analisi_prezzi").update({ note: `${riga.note} Non applicata in automatico: ${esito}.` }).eq("id", riga.id);
+      }
+    }
   }
-  return new Response(JSON.stringify({ proposte: righe.length, errori }), { headers: { "Content-Type": "application/json" } });
+  return new Response(JSON.stringify({ proposte: righe.length, applicate: esiti["applicata"] ?? 0, esiti, errori }), { headers: { "Content-Type": "application/json" } });
 });
