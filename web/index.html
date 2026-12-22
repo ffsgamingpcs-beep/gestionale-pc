@@ -1116,7 +1116,7 @@ async function mostraMercato() {
         <label><b>Dalla media al riferimento:</b> riferimento automatico = media degli annunci in vendita meno <input type="number" id="rsPct" min="0" max="50" step="0.5" value="${impostazioni.rif_sotto_media_pct ?? 15}" style="width:70px"> %</label>
       </div>
       <p class="meta" style="margin:4px 0 0">Come media si usa la mediana degli annunci usati in vendita su eBay, tolti i prezzi fuori scala (la media semplice viene gonfiata da pochi annunci carissimi). Il risultato è arrotondato all'euro. Attenzione: è una percentuale diversa dallo sconto "Auto −${impostazioni.sconto_minimo_percento ?? 15}%" della pagina Ricerche, che invece va <b>dal riferimento al prezzo massimo</b>. Vale per le proposte e per il pulsante "Imposta riferimento automatico".<br>
-      Con un'analisi approfondita degli ultimi 14 giorni il pulsante usa una base migliore: la mediana dei <b>venduti eBay</b> se c'è; altrimenti la media tra mediana eBay in vendita e mediana <b>Subito</b>. Senza analisi approfondita recente il componente ha l'avviso ⚠️ "solo eBay".</p>
+      Con un'analisi approfondita degli ultimi 14 giorni il pulsante usa una base migliore: la mediana dei <b>venduti eBay</b> se c'è, <b>senza togliere la percentuale</b> (sono già prezzi reali di vendita); altrimenti la media tra mediana eBay in vendita e mediana <b>Subito</b>. Senza analisi approfondita recente il componente ha l'avviso ⚠️ "solo eBay".</p>
     </div>
     <div class="card" style="border-left:4px solid var(--warn)">
       <b>🔬 Analisi approfondita</b> <span class="meta">· Claude in chat: eBay venduti, Subito, Amazon</span>
@@ -1255,13 +1255,14 @@ async function mostraMercato() {
       const a = analisi.find((x) => x.ricerca_id === r.id && x.ebay_in_vendita != null && (x.ebay_in_vendita_n ?? 0) > 0);
       const ap = approfondita(r.id);
       const apOk = recente(ap) ? ap : null;
-      let base, fonte, n;
-      if (apOk?.ebay_venduti != null) { base = Number(apOk.ebay_venduti); fonte = "venduti eBay (approfondita)"; n = apOk.ebay_venduti_n ?? 0; }
+      let base, fonte, n, venduti = false;
+      if (apOk?.ebay_venduti != null) { base = Number(apOk.ebay_venduti); fonte = "venduti eBay (approfondita), senza sconto"; n = apOk.ebay_venduti_n ?? 0; venduti = true; }
       else if (apOk?.subito != null && a) { base = (Number(a.ebay_in_vendita) + Number(apOk.subito)) / 2; fonte = "media eBay in vendita + Subito"; n = (a.ebay_in_vendita_n ?? 0) + (apOk.subito_n ?? 0); }
       else if (apOk?.subito != null) { base = Number(apOk.subito); fonte = "Subito (approfondita)"; n = apOk.subito_n ?? 0; }
       else if (a) { base = Number(a.ebay_in_vendita); fonte = "solo eBay in vendita"; n = a.ebay_in_vendita_n; }
       else return { r, a: null };
-      const nuovo = Math.round(base * (1 - pct / 100));
+      // i venduti sono già prezzi reali: la percentuale serve solo per i prezzi richiesti
+      const nuovo = Math.round(venduti ? base : base * (1 - pct / 100));
       return { r, a: a ?? apOk, base, fonte, avviso: avvisoSoloEbay(r.id), nuovo, n, pochi: n < minimo,
         max: r.prezzo_max_auto !== false ? Math.round(nuovo * (1 - sconto / 100)) : Number(r.prezzo_max) };
     });
@@ -1289,7 +1290,7 @@ async function mostraMercato() {
       for (const x of da) {
         const error = await applicaRiferimento(x.r, x.nuovo, { builder, da: "francesco", origine: "server",
           analisiId: x.a.stato === "proposta" && x.a.origine === "server" ? x.a.id : null,
-          nota: `Riferimento automatico: ${x.fonte} ${Math.round(x.base)} € (${x.n} annunci) −${String(pct).replace(".", ",")}%` });
+          nota: `Riferimento automatico: ${x.fonte} ${Math.round(x.base)} € (${x.n} annunci)${x.fonte.startsWith("venduti") ? "" : ` −${String(pct).replace(".", ",")}%`}` });
         if (error) errori.push(`${x.r.nome}: ${error.message}`);
       }
       if (errori.length) alert("Alcuni non sono stati aggiornati:\n" + errori.join("\n"));
