@@ -31,3 +31,12 @@ assert.equal(av.url, "https://www.subito.it/annunci-italia/vendita/informatica/?
 assert.equal(avvisoSubito(email, "Ram Ddr5 in Tutta Italia ha 10+ nuovi annunci per te")!.nuovi, 10);
 assert.equal(avvisoSubito(email, "526048 è il tuo codice di verifica"), null);
 console.log("avviso subito ok");
+assert.equal(corrisponde("Playmobil astronave 3080 ricambio", "rtx 3080"), false);
+assert.equal(corrisponde("MSI RTX3080 Gaming", "rtx 3080"), true);
+assert.equal(corrisponde("Asrock RX 9060XT 8GB", "rx 9060 xt (8gb, 8)"), true);
+assert.equal(corrisponde("Asus B550-F", "b550"), true);
+console.log("corrisponde ok");
+assert.equal(corrisponde("Seat Toledo alternatore 038903018RX LTA9060", "rx 9060"), false);
+assert.equal(corrisponde("Sapphire RX9060 8GB", "rx 9060"), true);
+assert.equal(corrisponde("Kingston 16GB DDR5 4800", "ddr5 16gb"), true);
+console.log("sigle ok");
