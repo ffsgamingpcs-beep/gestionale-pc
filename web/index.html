@@ -1048,7 +1048,7 @@ function richiestaMercato(scelte) {
     `Componenti:`,
     ...scelte.map((r) => `- ${r.nome} (ricerca n. ${r.id}): cerca "${alternative(r.query).join('" oppure "')}"${r.escludi?.length ? `, escludi: ${r.escludi.join(", ")}` : ""}. Riferimento attuale ${r.prezzo_rif} €`),
     ``,
-    `Per ogni componente guarda con il browser: eBay.it usato, prima gli annunci venduti/conclusi e poi quelli in vendita, escludendo le aste (solo "Compralo Subito", filtro LH_BIN=1); Subito.it in tutta Italia; Amazon.it per il prezzo del nuovo. ` +
+    `Per ogni componente guarda con il browser: eBay.it usato, prima gli annunci venduti/conclusi e poi quelli in vendita, escludendo le aste (solo "Compralo Subito", filtro LH_BIN=1); Subito.it in tutta Italia; Amazon.it per il prezzo del nuovo. Su eBay e Subito ignora gli annunci pubblicati (o venduti) più di ${impostazioni.eta_max_annunci_giorni ?? 60} giorni fa. ` +
     `Scarta portatili, pezzi rotti, ricambi, PC interi e modelli diversi. Calcola le mediane (spedizione inclusa dove c'è), proponi un nuovo prezzo di riferimento per l'usato ` +
     `e salva la proposta nel gestionale (tabella analisi_prezzi), senza cambiare il riferimento: lo applico io. Poi fammi un riassunto breve. Una pagina per sito, niente acquisti.`,
   ].join("\n");
@@ -1083,6 +1083,7 @@ async function mostraMercato() {
         <label>cambio al massimo del <input type="number" id="arVar" min="0" max="100" value="${impostazioni.auto_rif_max_variazione ?? 10}" style="width:70px"> %</label>
       </div>
       <div class="filtri" style="margin-top:8px">
+        <label>Usa solo annunci degli ultimi <input type="number" id="etaMax" min="1" max="3650" value="${impostazioni.eta_max_annunci_giorni ?? 60}" style="width:70px"> giorni</label>
         <label><b>Dalla media al riferimento:</b> riferimento automatico = media degli annunci in vendita meno <input type="number" id="rsPct" min="0" max="50" step="0.5" value="${impostazioni.rif_sotto_media_pct ?? 15}" style="width:70px"> %</label>
       </div>
       <p class="meta" style="margin:4px 0 0">Come media si usa la mediana degli annunci usati in vendita su eBay, tolti i prezzi fuori scala (la media semplice viene gonfiata da pochi annunci carissimi). Il risultato è arrotondato all'euro. Attenzione: è una percentuale diversa dallo sconto "Auto −${impostazioni.sconto_minimo_percento ?? 15}%" della pagina Ricerche, che invece va <b>dal riferimento al prezzo massimo</b>. Vale per le proposte e per il pulsante "Imposta riferimento automatico".<br>
@@ -1273,6 +1274,7 @@ async function mostraMercato() {
   };
   $("#arAttiva").onchange = (e) => salvaImp("auto_rif_attiva", e.target.checked);
   $("#arMin").onchange = (e) => Number(e.target.value) >= 1 && salvaImp("auto_rif_min_annunci", Math.round(Number(e.target.value)));
+  $("#etaMax").onchange = (e) => { const v = Math.round(Number(e.target.value)); if (v >= 1 && v <= 3650) salvaImp("eta_max_annunci_giorni", v); else alert("Scrivi un numero di giorni tra 1 e 3650."); };
   $("#rsPct").onchange = (e) => { const v = Number(e.target.value); if (v >= 0 && v <= 50) salvaImp("rif_sotto_media_pct", v); else alert("Scrivi una percentuale tra 0 e 50."); };
   $("#arVar").onchange = (e) => Number(e.target.value) >= 0 && salvaImp("auto_rif_max_variazione", Number(e.target.value));
   $("#applicaCodice").onclick = async () => {
