@@ -140,6 +140,7 @@ let impostazioni = { budget_mensile: 1000, ricarico_pc_percento: 10, margine_min
 let filtroStato = "attivi";
 let filtroRicerca = "";
 let vistaOfferte = "convenienti";
+let pannelloEbayAperto = false;
 const eAsta = (a) => a.tipo === "asta";
 function quantoManca(t) {
   const ms = new Date(t) - Date.now();
@@ -201,7 +202,9 @@ async function mostraOfferte() {
   const rif = Object.fromEntries(ricerche.map((r) => [r.id, Number(r.prezzo_rif)]));
   // Convenienza = quanto sotto il riferimento, spedizione inclusa
   const sconto = (a) => a.sconto_pct != null ? Number(a.sconto_pct) : a.totale != null && rif[a.ricerca_id] ? (1 - a.totale / rif[a.ricerca_id]) * 100 : null;
-  const tutti = annunci ?? [];
+  // Gli annunci eBay dei componenti spenti restano salvati ma non si vedono
+  const ebaySpento = new Set(ricerche.filter((r) => r.ebay_attivo === false).map((r) => r.id));
+  const tutti = (annunci ?? []).filter((a) => !(a.fonte === "ebay" && ebaySpento.has(a.ricerca_id)));
   const VISTE = {
     convenienti: ["💰 Più convenienti", tutti.filter((a) => !eAsta(a) && a.totale != null).sort((a, b) => (sconto(b) ?? -999) - (sconto(a) ?? -999))],
     aste: ["🔨 Aste", tutti.filter((a) => eAsta(a) && !(a.scade_il && new Date(a.scade_il) < Date.now()))
@@ -219,6 +222,15 @@ async function mostraOfferte() {
       <select id="filtroRicerca"><option value="">Tutti i componenti</option>
         ${ricerche.map((r) => `<option value="${r.id}" ${String(r.id) === filtroRicerca ? "selected" : ""}>${esc(r.nome)}</option>`).join("")}</select>
     </div>
+    <details class="card" id="pannelloEbay">
+      <summary><b>⚙️ Componenti su eBay</b> <span class="meta">(${ricerche.length - ebaySpento.size} di ${ricerche.length} attivi)</span></summary>
+      <p class="meta">Togli la spunta ai componenti per cui non vuoi più offerte e aste da eBay: il controllo automatico li salta e qui non vedi più i loro annunci eBay (restano salvati, se li riattivi tornano). Non cambia Subito né la ricerca di mercato.</p>
+      <div class="azioni"><button class="b" data-ebay-tutti="1">Seleziona tutti</button><button class="b" data-ebay-tutti="0">Deseleziona tutti</button></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 12px;margin-top:8px">
+        ${Object.entries(CATEGORIE).map(([cat, nomeCat]) => ricerche.filter((r) => r.categoria === cat).map((r) =>
+          `<label><input type="checkbox" data-ebay="${r.id}" ${r.ebay_attivo !== false ? "checked" : ""}> ${esc(r.nome)} <span class="meta">${esc(nomeCat)}</span></label>`).join("")).join("")}
+      </div>
+    </details>
     <div class="filtri">
       ${Object.entries(VISTE).map(([k, [t, l]]) => `<button class="b ${k === vistaOfferte ? "p" : ""}" data-vista="${k}">${t} (${l.length})</button>`).join("")}
     </div>
@@ -260,6 +272,16 @@ async function mostraOfferte() {
   $("#filtroStato").onchange = (e) => { filtroStato = e.target.value; mostraOfferte(); };
   $("#filtroRicerca").onchange = (e) => { filtroRicerca = e.target.value; mostraOfferte(); };
   el.querySelectorAll("[data-vista]").forEach((b) => b.onclick = () => { vistaOfferte = b.dataset.vista; mostraOfferte(); });
+  if (pannelloEbayAperto) $("#pannelloEbay").open = true;
+  $("#pannelloEbay").ontoggle = (e) => (pannelloEbayAperto = e.target.open);
+  const salvaEbay = async (ids, valore) => {
+    const { error } = await db.from("ricerche").update({ ebay_attivo: valore }).in("id", ids);
+    if (error) return alert("Errore: " + error.message);
+    ricerche.filter((r) => ids.includes(r.id)).forEach((r) => (r.ebay_attivo = valore));
+    mostraOfferte();
+  };
+  el.querySelectorAll("[data-ebay]").forEach((c) => c.onchange = () => salvaEbay([Number(c.dataset.ebay)], c.checked));
+  el.querySelectorAll("[data-ebay-tutti]").forEach((b) => b.onclick = () => salvaEbay(ricerche.map((r) => r.id), b.dataset.ebayTutti === "1"));
   el.insertAdjacentHTML("beforeend", tabellaAvvisi(avvisi ?? []));
   el.querySelectorAll(".azioni button").forEach((b) => b.onclick = () => {
     const box = b.parentElement;
