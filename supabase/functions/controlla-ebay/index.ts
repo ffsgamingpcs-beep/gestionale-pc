@@ -32,9 +32,9 @@ const intestazioni = (token: string) => ({
 
 /** aste=false: compralo subito e proposta d'acquisto, dai più nuovi.
  *  aste=true: solo aste, da quella che finisce prima (giro separato, così non si rubano i 50 posti). */
-async function cercaEbay(token: string, r: Ricerca, aste: boolean) {
+async function cercaEbay(token: string, r: Ricerca, aste: boolean, limite: number) {
   const filtri = [
-    `price:[..${r.prezzo_max}]`, "priceCurrency:EUR", "conditions:{USED}",
+    `price:[..${aste ? r.prezzo_max : limite}]`, "priceCurrency:EUR", "conditions:{USED}",
     `buyingOptions:{${aste ? "AUCTION" : "FIXED_PRICE|BEST_OFFER"}}`, "deliveryCountry:IT",
   ];
   const url = new URL(EBAY_SEARCH_URL);
@@ -247,12 +247,19 @@ Deno.serve(async (req) => {
   const { data: attive } = await db.from("ricerche").select("*").eq("attiva", true);
   const tutte = (attive ?? []) as Ricerca[];
   const impB = perBundle(imp as Impostazioni);
+  // "Da trattare" (scelta di Francesco): a prezzo fisso si salvano anche gli annunci sopra il massimo consigliato,
+  // fino al riferimento + impostazioni.cerca_sopra_rif_pct (lo stesso limite della pagina Cerca su Subito/FB/Vinted).
+  // Il gestionale li mostra come "Da trattare · proponi il massimo"; niente notifiche push e niente aste.
+  const sopraRif = Number((imp as Record<string, unknown>).cerca_sopra_rif_pct ?? 0);
+  const limiteTrattare = (r: Ricerca) => Math.max(Number(r.prezzo_max), Math.round(Number(r.prezzo_rif) * (1 + sopraRif / 100)));
+  // deno-lint-ignore no-explicit-any
+  const proposte = (it: any) => ((it.buyingOptions ?? []) as string[]).includes("BEST_OFFER");
 
   // il venditore serve solo qui, per i duplicati: non si salva
   const candidati: Candidato[] = [];
   for (const r of ricerche as Ricerca[]) for (const aste of giri) {
     try {
-      for (const grezzo of await cercaEbay(token, r, aste)) {
+      for (const grezzo of await cercaEbay(token, r, aste, limiteTrattare(r))) {
         // eBay cerca in modo largo (es. "3080" in un giocattolo): il titolo deve contenere tutte le parole della ricerca
         if (!corrisponde(grezzo.title ?? "", r.query)) continue;
         const it = await varianteDaGruppo(token, grezzo, r, gruppi, visti);
@@ -263,11 +270,11 @@ Deno.serve(async (req) => {
         const b = riconosciBundle(a.titolo, tutte, impB);
         if (b) {
           const riga = rigaBundle(a, b, impB);
-          if (riga) candidati.push({ riga, venditore });
+          if (riga) candidati.push({ riga: { ...riga, accetta_proposte: proposte(it) }, venditore });
           continue;
         }
-        const v = valuta(a, r, imp as Impostazioni);
-        if (v) candidati.push({ riga: { ...a, ...v, ricerca_id: r.id }, venditore });
+        const v = valuta(a, aste ? r : { ...r, prezzo_max: limiteTrattare(r) }, imp as Impostazioni);
+        if (v) candidati.push({ riga: { ...a, ...v, ricerca_id: r.id, accetta_proposte: proposte(it) }, venditore });
       }
     } catch (e) {
       errori.push(String(e));
@@ -284,7 +291,7 @@ Deno.serve(async (req) => {
           const b = riconosciBundle(a.titolo, tutte, impB);
           if (!b || b.pezzi.length < 2) continue;
           const riga = rigaBundle(a, b, impB);
-          if (riga) candidati.push({ riga, venditore: String(it.seller?.username ?? "") });
+          if (riga) candidati.push({ riga: { ...riga, accetta_proposte: proposte(it) }, venditore: String(it.seller?.username ?? "") });
         }
       } catch (e) {
         errori.push(String(e));
@@ -293,7 +300,7 @@ Deno.serve(async (req) => {
   }
 
   // stesse colonne per tutte le righe: nell'inserimento multiplo una colonna mancante diventerebbe NULL
-  const vuoto = { bundle: false, bundle_pezzi: null, bundle_rif_somma: null, bundle_affidabile: false };
+  const vuoto = { bundle: false, bundle_pezzi: null, bundle_rif_somma: null, bundle_affidabile: false, accetta_proposte: false };
   const righe = (await togliDuplicati(db, candidati)).map((r) => ({ ...vuoto, ...r }));
   for (let i = 0; i < righe.length; i += 200) {
     // ignoreDuplicates: un annuncio già visto non viene riscritto né rinotificato
