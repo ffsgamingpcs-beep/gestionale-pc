@@ -231,6 +231,7 @@ async function mostraOfferte() {
   // Solo prodotti veri: le segnalazioni delle email di Subito vanno nel conteggio giornaliero qui sotto
   let q = db.from("annunci").select("*").or(`tipo.is.null,tipo.neq.${AVVISO}`).order("trovato_il", { ascending: false }).limit(1000);
   if (filtroStato === "attivi") q = q.in("stato", ["nuovo", "interessante"]);
+  else if (filtroStato === "contattati") q = q.not("contattato_il", "is", null);
   else if (filtroStato !== "tutti") q = q.eq("stato", filtroStato);
   const dal = new Date(Date.now() - 6 * 864e5); dal.setHours(0, 0, 0, 0);
   const [{ data: annunci, error }, { data: avvisi }] = await Promise.all([
@@ -276,7 +277,7 @@ async function mostraOfferte() {
   el.innerHTML = `
     <div class="filtri">
       <select id="filtroStato">
-        ${[["attivi", "Da valutare"], ["interessante", "Interessanti"], ["comprato", "Comprati"], ["scartato", "Scartati"], ["tutti", "Tutti"]]
+        ${[["attivi", "Da valutare"], ["interessante", "Interessanti"], ["contattati", "📞 Contattati"], ["comprato", "Comprati"], ["scartato", "Scartati"], ["tutti", "Tutti"]]
           .map(([v, t]) => `<option value="${v}" ${v === filtroStato ? "selected" : ""}>${t}</option>`).join("")}
       </select>
       <select id="filtroRicerca" style="max-width:100%"><option value="">Tutti i componenti (${baseConteggio.length})</option>
@@ -313,6 +314,7 @@ async function mostraOfferte() {
           <div class="info">
             <a class="titolo" href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.titolo)}</a>
             ${eAsta(a) && a.scade_il ? riquadroScadenza(a.scade_il) : ""}
+            ${a.contattato_il ? `<div><span class="chip pos">📞 Venditore contattato ${quando(a.contattato_il)}</span></div>` : ""}
             <div class="meta">
               <span class="chip">${esc(FONTI[a.fonte] ?? a.fonte)}</span>
               ${a.bundle ? (a.bundle_pezzi ?? []).map((p) => `<span class="chip">${esc(p.nome ?? nomeRicerca[p.ricerca_id] ?? "?")}${p.rif ? ` · ${euro(p.rif)}` : ""}</span>`).join("") || `<span class="chip">pezzi non riconosciuti</span>`
@@ -334,6 +336,8 @@ async function mostraOfferte() {
         </div>
         <div class="azioni" data-fonte="${esc(a.fonte)}" data-id="${esc(a.id_esterno)}">
           ${a.stato !== "interessante" ? `<button class="b" data-az="interessante">⭐ Interessante</button>` : ""}
+          ${a.contattato_il ? `<button class="b" data-contatto="0" title="Togli il segno di contatto">↺ Togli &quot;contattato&quot;</button>`
+            : `<button class="b" data-contatto="1">📞 L'ho contattato</button>`}
           ${a.stato !== "comprato" ? `<button class="b p" data-az="comprato">✅ L'ho comprato</button>` : ""}
           ${a.stato !== "scartato" ? `<button class="b" data-az="scartato">✕ Scarta</button>` : ""}
           ${a.stato !== "nuovo" ? `<button class="b" data-az="nuovo">↺ Rimetti da valutare</button>` : ""}
@@ -354,7 +358,16 @@ async function mostraOfferte() {
   el.querySelectorAll("[data-ebay]").forEach((c) => c.onchange = () => salvaEbay([Number(c.dataset.ebay)], c.checked));
   el.querySelectorAll("[data-ebay-tutti]").forEach((b) => b.onclick = () => salvaEbay(ricerche.map((r) => r.id), b.dataset.ebayTutti === "1"));
   el.insertAdjacentHTML("beforeend", tabellaAvvisi(avvisi ?? []));
-  el.querySelectorAll(".azioni button").forEach((b) => b.onclick = () => {
+  // Contattato: segna data e ora (non cambia lo stato), si toglie con un altro tocco
+  el.querySelectorAll(".azioni [data-contatto]").forEach((b) => b.onclick = async () => {
+    const box = b.parentElement;
+    b.disabled = true;
+    const { error } = await db.from("annunci").update({ contattato_il: b.dataset.contatto === "1" ? new Date().toISOString() : null })
+      .eq("fonte", box.dataset.fonte).eq("id_esterno", box.dataset.id);
+    if (error) { b.disabled = false; return alert("Errore: " + error.message); }
+    mostraOfferte();
+  });
+  el.querySelectorAll(".azioni button[data-az]").forEach((b) => b.onclick = () => {
     const box = b.parentElement;
     cambiaStato(box.dataset.fonte, box.dataset.id, b.dataset.az, visibili.find((x) => x.fonte === box.dataset.fonte && x.id_esterno === box.dataset.id));
   });
