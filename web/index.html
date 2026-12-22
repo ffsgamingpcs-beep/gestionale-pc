@@ -1133,7 +1133,8 @@ async function mostraMercato() {
     const { data, error } = await db.functions.invoke("analisi-prezzi", { method: "POST" });
     const ora = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
     const riassunto = data && typeof data === "object" && (data.proposte != null || data.applicate != null)
-      ? ` ${data.proposte ?? "?"} proposte, ${data.applicate ?? 0} applicate da sole.` : "";
+      ? ` ${data.proposte ?? "?"} proposte, ${data.applicate ?? 0} applicate da sole.` +
+        (data.esiti && typeof data.esiti === "object" ? " Non applicate: " + Object.entries(data.esiti).map(([m, n]) => `${m} ${n}`).join(", ") + "." : "") : "";
     esitoNormale = error ? `<span class="neg">Errore: ${esc(error.message)}</span>` : `✅ Analisi finita alle ${ora}.${esc(riassunto)}`;
     await ricaricaPrezzi();
   };
