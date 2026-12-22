@@ -88,7 +88,9 @@ Deno.serve(async (req) => {
   const { data: seg } = await db.from("segreti_interni").select("valore").eq("nome", "cron").single();
   if (!seg || req.headers.get("x-cron-secret") !== seg.valore) return new Response("non autorizzato", { status: 401 });
   const { data: imp, error: e1 } = await db.from("impostazioni").select("*").eq("id", 1).single();
-  const { data: ricerche, error: e2 } = await db.from("ricerche").select("*").eq("attiva", true);
+  // solo i componenti per cui Francesco vuole offerte eBay (interruttore nella pagina Offerte);
+  // le aste già salvate di una ricerca spenta non si toccano
+  const { data: ricerche, error: e2 } = await db.from("ricerche").select("*").eq("attiva", true).eq("ebay_attivo", true);
   if (e1 || e2) return new Response(JSON.stringify({ errore: (e1 ?? e2)!.message }), { status: 500 });
 
   if (!Deno.env.get("EBAY_CLIENT_ID") || !Deno.env.get("EBAY_CLIENT_SECRET")) {
