@@ -1164,17 +1164,31 @@ function ascoltaNuoveOfferte() {
   canale = db.channel("annunci-nuovi")
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "annunci" }, (p) => {
       const a = p.new;
-      if ("Notification" in window && Notification.permission === "granted") {
+      if (notificheAccese()) {
         const n = new Notification(a.totale == null ? `${FONTI[a.fonte] ?? a.fonte}: nuovo annuncio` : `${euro(a.totale)} · −${Math.round(a.sconto_pct)}%`, { body: a.titolo, tag: a.fonte + a.id_esterno });
         n.onclick = () => window.open(a.url, "_blank");
       }
       mostraOfferte();
     }).subscribe();
 }
-if ("Notification" in window && Notification.permission === "default") {
-  $("#btnNotifiche").hidden = false;
-  $("#btnNotifiche").onclick = async () => { await Notification.requestPermission(); $("#btnNotifiche").hidden = true; };
+// Il pulsante resta sempre: accende o spegne le notifiche del gestionale (la scelta resta salvata in questo browser)
+const notificheAccese = () => "Notification" in window && Notification.permission === "granted" && localStorage.getItem("notifiche") !== "off";
+function aggiornaPulsanteNotifiche() {
+  const b = $("#btnNotifiche");
+  if (!("Notification" in window)) return (b.hidden = true);
+  b.hidden = false;
+  b.textContent = notificheAccese() ? "🔕 Disattiva notifiche" : "🔔 Attiva notifiche";
 }
+$("#btnNotifiche").onclick = async () => {
+  if (notificheAccese()) localStorage.setItem("notifiche", "off");
+  else {
+    if (Notification.permission === "denied") return alert("Le notifiche sono bloccate dal browser: riattivale dal lucchetto accanto all'indirizzo, poi riprova.");
+    if (Notification.permission !== "granted") await Notification.requestPermission();
+    if (Notification.permission === "granted") localStorage.setItem("notifiche", "on");
+  }
+  aggiornaPulsanteNotifiche();
+};
+aggiornaPulsanteNotifiche();
 
 // App installabile (solo quando il gestionale è online, non da file locale)
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
