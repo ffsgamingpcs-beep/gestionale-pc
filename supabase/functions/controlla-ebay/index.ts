@@ -52,7 +52,12 @@ Deno.serve(async (req) => {
   if (!Deno.env.get("EBAY_CLIENT_ID") || !Deno.env.get("EBAY_CLIENT_SECRET")) {
     return new Response(JSON.stringify({ errore: "chiavi eBay non ancora configurate" }), { status: 503 });
   }
-  const token = await tokenEbay();
+  let token: string;
+  try {
+    token = await tokenEbay();
+  } catch (e) {
+    return new Response(JSON.stringify({ errore: "chiavi eBay rifiutate", dettaglio: String(e) }), { status: 502 });
+  }
   let nuovi = 0;
   const errori: string[] = [];
   for (const r of ricerche as Ricerca[]) {

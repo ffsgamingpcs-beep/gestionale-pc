@@ -65,7 +65,8 @@ export function daEbay(it: any): Annuncio {
     spedizione,
     condizione: it.condition ?? "",
     tipo: asta ? "asta" : "compralo subito",
-    venditore: it.seller?.username ?? "",
+    // lo username del venditore non si salva: niente dati personali di utenti eBay nel database
+    venditore: "",
     luogo: [l.city, l.country].filter(Boolean).join(", "),
     url: it.itemWebUrl ?? "",
   };
