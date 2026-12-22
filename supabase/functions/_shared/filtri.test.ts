@@ -9,7 +9,6 @@ assert.deepEqual(valuta({ ...base, titolo: "RTX 3080 10GB", prezzo: 300, spedizi
 assert.equal(valuta({ ...base, titolo: "RTX 3080 Ti", prezzo: 200, spedizione: 0 }, r, imp), null);
 assert.equal(valuta({ ...base, titolo: "RTX 3080 per ricambi", prezzo: 100, spedizione: 0 }, r, imp), null);
 assert.equal(valuta({ ...base, titolo: "RTX 3080", prezzo: 325, spedizione: 10 }, r, imp), null); // sopra prezzo_max
-assert.equal(valuta({ ...base, titolo: "RTX 3080", prezzo: 340, spedizione: null }, { ...r, prezzo_max: 400 }, imp), null); // sconto basso
 assert.notEqual(valuta({ ...base, titolo: "RTX 3080 Titanium edition", prezzo: 200, spedizione: 0 }, r, imp), null);
 
 const a = daEbay({ itemId: "v1|9|0", title: "X", price: { value: "50.00" }, currentBidPrice: { value: "20" },

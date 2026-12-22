@@ -28,7 +28,9 @@ export interface Annuncio {
   url: string;
 }
 
-/** Ritorna { totale, sconto_pct } se l'annuncio è un'offerta valida, altrimenti null. */
+/** Ritorna { totale, sconto_pct } se l'annuncio è un'offerta valida, altrimenti null.
+ *  Decide solo il prezzo massimo della ricerca: in automatico il database lo tiene a
+ *  "riferimento meno sconto_minimo_percento", in manuale è quello scelto dall'utente. */
 export function valuta(a: Annuncio, r: Ricerca, imp: Impostazioni): { totale: number; sconto_pct: number } | null {
   const titolo = a.titolo.toLowerCase();
   const parole = titolo.replace(/[-/]/g, " ").split(/\s+/);
@@ -39,8 +41,7 @@ export function valuta(a: Annuncio, r: Ricerca, imp: Impostazioni): { totale: nu
   }
   const totale = a.prezzo + (a.spedizione ?? 0);
   if (totale > Number(r.prezzo_max)) return null;
-  const sconto = (1 - totale / Number(r.prezzo_rif)) * 100;
-  if (sconto < Number(imp.sconto_minimo_percento)) return null;
+  const sconto = Number(r.prezzo_rif) > 0 ? (1 - totale / Number(r.prezzo_rif)) * 100 : 0;
   return { totale: Math.round(totale * 100) / 100, sconto_pct: Math.round(sconto * 10) / 10 };
 }
 
