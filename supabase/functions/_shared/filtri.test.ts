@@ -33,3 +33,10 @@ console.log("tutti i test passati");
   if (valuta({ ...asta, tipo: "compralo subito" }, r3, imp3) !== null) throw new Error("soglia 40%");
   console.log("aste ok");
 }
+{
+  const { medianaPulita } = await import("./filtri.ts");
+  const m = medianaPulita([100, 110, 120, 130, 140, 900]);
+  if (m.mediana !== 120 || m.usati !== 5 || m.quartile !== 110) throw new Error("mediana " + JSON.stringify(m));
+  if (medianaPulita([]).mediana !== null) throw new Error("vuota");
+  console.log("mediana ok");
+}
