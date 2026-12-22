@@ -9,6 +9,17 @@ import { daEbay, escluso, type Impostazioni, medianaPulita, type Ricerca } from 
 import { corrisponde } from "../ricevi-email/estrai.ts";
 
 const MINIMO_ANNUNCI = 5;
+// Il gestionale chiama la funzione dal browser (anche aperto come file locale, origine "null"):
+// servono le intestazioni CORS su tutte le risposte, errori compresi, e la risposta alla richiesta OPTIONS
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const risposta = (corpo: unknown, status = 200) =>
+  new Response(typeof corpo === "string" ? corpo : JSON.stringify(corpo), {
+    status, headers: { ...CORS, "Content-Type": typeof corpo === "string" ? "text/plain" : "application/json" },
+  });
 // Nei prezzi di mercato non devono entrare PC completi o portatili che citano il componente nel titolo
 const PAROLE_PC = ["pc", "computer", "desktop", "tower", "workstation", "completo", "fisso", "notebook", "laptop", "portatile"];
 
@@ -51,6 +62,7 @@ async function prezziInVendita(token: string, r: Ricerca, imp: Impostazioni): Pr
 }
 
 Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const { data: seg } = await db.from("segreti_interni").select("valore").eq("nome", "cron").single();
   let autorizzato = !!seg && req.headers.get("x-cron-secret") === seg.valore;
@@ -58,16 +70,20 @@ Deno.serve(async (req) => {
     const jwt = (req.headers.get("Authorization") ?? "").replace(/^Bearer /, "");
     if (jwt) autorizzato = !!(await db.auth.getUser(jwt)).data.user;
   }
-  if (!autorizzato) return new Response("non autorizzato", { status: 401 });
+  if (!autorizzato) return risposta("non autorizzato", 401);
 
   const { data: imp } = await db.from("impostazioni").select("*").eq("id", 1).single();
   // le ricerche messe in pausa nella pagina Ricerca di mercato (mercato_attivo = false) si saltano
-  const { data: ricerche } = await db.from("ricerche").select("*").eq("attiva", true).neq("mercato_attivo", false);
+  let q = db.from("ricerche").select("*").eq("attiva", true).neq("mercato_attivo", false);
+  // dal gestionale si può chiedere l'analisi solo di alcuni componenti: { "ricerca_ids": [1, 2] }
+  const corpo = await req.json().catch(() => ({}));
+  if (Array.isArray(corpo?.ricerca_ids) && corpo.ricerca_ids.length) q = q.in("id", corpo.ricerca_ids.map(Number));
+  const { data: ricerche } = await q;
   let token: string;
   try {
     token = await tokenEbay();
   } catch (e) {
-    return new Response(JSON.stringify({ errore: "chiavi eBay rifiutate", dettaglio: String(e) }), { status: 502 });
+    return risposta({ errore: "chiavi eBay rifiutate", dettaglio: String(e) }, 502);
   }
   const righe = [];
   const errori: string[] = [];
@@ -109,5 +125,5 @@ Deno.serve(async (req) => {
       }
     }
   }
-  return new Response(JSON.stringify({ proposte: righe.length, applicate: esiti["applicata"] ?? 0, esiti, errori }), { headers: { "Content-Type": "application/json" } });
+  return risposta({ proposte: righe.length, applicate: esiti["applicata"] ?? 0, esiti, errori });
 });
