@@ -736,25 +736,58 @@ async function annullaPc(id) {
 
 // ------------------------------------------------------------ ricerche
 async function mostraRicerche() {
+  const pct = Number(impostazioni.sconto_minimo_percento ?? 15);
   $("#tab-ricerche").innerHTML = `
-    <p class="meta">Il controllo automatico usa queste ricerche. Avvisa solo per offerte sotto il prezzo massimo (spedizione inclusa) e almeno il 15% sotto il prezzo di riferimento.</p>
+    <div class="card filtri" style="margin-bottom:12px">
+      <label>Prezzo max automatico: riferimento meno <input type="number" id="impSconto" value="${pct}" min="0" max="90" style="width:70px"> %</label>
+      <label style="margin-left:auto"><input type="checkbox" id="impNotifiche" ${impostazioni.notifiche_app_attive ? "checked" : ""}> Notifiche Vinted / Facebook dal telefono</label>
+    </div>
+    <p class="meta">Avvisa solo per offerte sotto il prezzo massimo, spedizione inclusa. In <b>Auto</b> il massimo è il riferimento meno ${pct}% e si aggiorna da solo. Se scrivi un massimo a mano, la ricerca passa a <b>Manuale</b> e il tuo prezzo resta fisso.</p>
     <table>
-      <tr><th>Attiva</th><th>Componente</th><th>Parole cercate</th><th>Prezzo max</th><th>Riferimento</th></tr>
+      <tr><th>Attiva</th><th>Componente</th><th>Parole cercate</th><th>Riferimento €</th><th>Modalità</th><th>Prezzo max €</th></tr>
       ${ricerche.map((r) => `<tr data-id="${r.id}">
         <td><input type="checkbox" data-campo="attiva" ${r.attiva ? "checked" : ""}></td>
         <td>${esc(r.nome)}<div class="meta">${esc(CATEGORIE[r.categoria])}</div></td>
         <td><code>${esc(r.query)}</code>${r.escludi?.length ? `<div class="meta">esclude: ${esc(r.escludi.join(", "))}</div>` : ""}</td>
-        <td><input type="number" data-campo="prezzo_max" value="${r.prezzo_max}"> €</td>
-        <td><input type="number" data-campo="prezzo_rif" value="${r.prezzo_rif}"> €</td>
+        <td><input type="number" data-campo="prezzo_rif" value="${r.prezzo_rif}" style="width:80px"></td>
+        <td><select data-campo="prezzo_max_auto" class="${r.prezzo_max_auto === false ? "att" : ""}">
+          <option value="true" ${r.prezzo_max_auto !== false ? "selected" : ""}>Auto −${pct}%</option>
+          <option value="false" ${r.prezzo_max_auto === false ? "selected" : ""}>Manuale</option></select></td>
+        <td><input type="number" data-campo="prezzo_max" value="${r.prezzo_max}" style="width:80px"></td>
       </tr>`).join("")}
     </table>`;
-  document.querySelectorAll("#tab-ricerche input").forEach((inp) => inp.onchange = async () => {
+  // Il database ricalcola i prezzi (trigger): dopo ogni modifica ricarica le ricerche
+  const ricarica = async () => {
+    const [{ data: r }, { data: i }] = await Promise.all([
+      db.from("ricerche").select("*").order("categoria").order("nome"),
+      db.from("impostazioni").select("*").eq("id", 1).maybeSingle(),
+    ]);
+    if (r) ricerche = r;
+    if (i) impostazioni = i;
+    mostraRicerche();
+  };
+  document.querySelectorAll("#tab-ricerche [data-campo]").forEach((inp) => inp.onchange = async () => {
     const id = inp.closest("tr").dataset.id;
-    const valore = inp.type === "checkbox" ? inp.checked : Number(inp.value);
-    const { error } = await db.from("ricerche").update({ [inp.dataset.campo]: valore }).eq("id", id);
+    const campo = inp.dataset.campo;
+    const valore = inp.type === "checkbox" ? inp.checked : campo === "prezzo_max_auto" ? inp.value === "true" : Number(inp.value);
+    // Un massimo scritto a mano rende la ricerca Manuale
+    const modifica = campo === "prezzo_max" ? { prezzo_max: valore, prezzo_max_auto: false } : { [campo]: valore };
+    const { error } = await db.from("ricerche").update(modifica).eq("id", id);
     if (error) alert("Errore: " + error.message);
-    else Object.assign(ricerche.find((r) => String(r.id) === id), { [inp.dataset.campo]: valore });
+    ricarica();
   });
+  $("#impSconto").onchange = async (e) => {
+    const v = Number(e.target.value);
+    if (!(v >= 0 && v < 90)) return mostraRicerche();
+    const { error } = await db.from("impostazioni").update({ sconto_minimo_percento: v }).eq("id", 1);
+    if (error) alert("Errore: " + error.message);
+    ricarica();
+  };
+  $("#impNotifiche").onchange = async (e) => {
+    const { error } = await db.from("impostazioni").update({ notifiche_app_attive: e.target.checked }).eq("id", 1);
+    if (error) alert("Errore: " + error.message);
+    ricarica();
+  };
 }
 
 // ------------------------------------------------------------ notifiche
