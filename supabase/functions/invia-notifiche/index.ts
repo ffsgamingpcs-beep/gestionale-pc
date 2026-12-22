@@ -1,6 +1,7 @@
 // Edge Function Supabase: notifiche push (Web Push) sul telefono di Francesco per le nuove offerte.
-// - da pg_cron ogni 5 minuti (header x-cron-secret): una sola notifica con tutte le offerte nuove non ancora notificate
-//   (compralo subito sotto il prezzo massimo e bundle con risparmio sicuro; aste e avvisi Subito senza prezzo no).
+// - da pg_cron ogni 5 minuti (header x-cron-secret): una sola notifica con tutte le offerte nuove non ancora notificate.
+//   Cosa notificare lo sceglie Francesco dal gestionale: impostazioni.push_fonti (store), push_tipi (offerta, asta,
+//   bundle, avviso), push_sconto_min (% rispetto al riferimento) e ricerche.push_attivo (per componente).
 //   Nessuna pausa notturna: Francesco usa il "non disturbare" del telefono.
 // - dal gestionale con { "prova": true } e l'utente loggato (in utenti_autorizzati): notifica di prova ai suoi dispositivi.
 // Le chiavi VAPID stanno in segreti_interni (vapid_privata / vapid_pubblica), leggibile solo lato server, mai nel repo.
@@ -69,22 +70,33 @@ Deno.serve(async (req) => {
     return risposta({ dispositivi: (iscrizioni ?? []).length, ...esito });
   }
 
-  const { data: imp } = await db.from("impostazioni").select("push_attive").eq("id", 1).single();
+  const { data: imp } = await db.from("impostazioni").select("push_attive, push_fonti, push_tipi, push_sconto_min").eq("id", 1).single();
+  const { data: spente } = await db.from("ricerche").select("id").eq("push_attivo", false);
+  const senzaPush = new Set((spente ?? []).map((r: { id: number }) => r.id));
+  const fonti: string[] = imp?.push_fonti ?? ["ebay", "subito", "facebook", "vinted"];
+  const tipi: string[] = imp?.push_tipi ?? ["offerta", "bundle"];
+  const scontoMin = Number(imp?.push_sconto_min ?? 0);
+  const tipoDi = (a: Record<string, unknown>) =>
+    a.bundle ? "bundle" : a.tipo === "asta" ? "asta" : a.totale === null ? "avviso" : "offerta";
   const { data: nuovi } = await db.from("annunci")
     .select("id_esterno, fonte, titolo, totale, sconto_pct, tipo, bundle, bundle_affidabile, stato, ricerca_id")
     .eq("notificato", false).order("sconto_pct", { ascending: false, nullsFirst: false }).limit(500);
   const tutti = nuovi ?? [];
   const daAvvisare = tutti.filter((a: Record<string, unknown>) =>
-    a.stato === "nuovo" && a.totale !== null && a.tipo !== "asta" && (!a.bundle || a.bundle_affidabile)
+    a.stato === "nuovo" && fonti.includes(String(a.fonte)) && tipi.includes(tipoDi(a)) &&
+    !senzaPush.has(Number(a.ricerca_id)) &&
+    (scontoMin <= 0 || (a.sconto_pct !== null && Number(a.sconto_pct) >= scontoMin))
   );
   let esito = { inviate: 0, errori: [] as string[] };
   if (imp?.push_attive !== false && daAvvisare.length && (iscrizioni ?? []).length) {
     const primo = daAvvisare[0] as Record<string, unknown>;
     const sconto = primo.sconto_pct !== null ? ` (-${Math.round(Number(primo.sconto_pct))}%)` : "";
+    const prezzo = primo.totale !== null ? `: ${euro(primo.totale)}${sconto}` : "";
     const altri = daAvvisare.length - 1;
     esito = await invia({
-      title: daAvvisare.length === 1 ? (primo.bundle ? "Nuovo bundle conveniente" : "Nuova offerta") : `${daAvvisare.length} nuove offerte`,
-      body: `${corto(String(primo.titolo))}: ${euro(primo.totale)}${sconto}` + (altri ? ` e altre ${altri}` : ""),
+      title: daAvvisare.length > 1 ? `${daAvvisare.length} nuove offerte`
+        : ({ bundle: "Nuovo bundle", asta: "Nuova asta", avviso: "Nuovi annunci", offerta: "Nuova offerta" } as Record<string, string>)[tipoDi(primo)],
+      body: `${corto(String(primo.titolo))}${prezzo}` + (altri ? ` e altre ${altri}` : ""),
       url: "./#offerte",
       tag: "offerte",
     });
