@@ -135,6 +135,22 @@ const FONTI = { ebay: "eBay", subito: "Subito", vinted: "Vinted", facebook: "Fac
 const CATEGORIE = { gpu: "Scheda video", cpu: "Processore", scheda_madre: "Scheda madre", ram: "RAM", ssd: "SSD", alimentatore: "Alimentatore", case: "Case", dissipatore: "Dissipatore", altro: "Altro" };
 
 let ricerche = [];
+// Ordine dei componenti in tutti i menu ed elenchi: per gruppo (le RAM divise in DDR4, DDR5 e portatile), poi per nome
+const GRUPPI = ["Schede video", "Processori", "Schede madri", "RAM DDR4 desktop", "RAM DDR5 desktop", "RAM portatile", "SSD", "Alimentatori", "Case", "Dissipatori", "Altro"];
+function gruppoRicerca(r) {
+  if (r.categoria === "ram") {
+    const t = `${r.nome} ${r.query ?? ""} ${r.memoria ?? ""} ${r.formato ?? ""}`.toLowerCase();
+    if (/laptop|sodimm|portatil/.test(t)) return "RAM portatile";
+    return /ddr5/.test(t) ? "RAM DDR5 desktop" : "RAM DDR4 desktop";
+  }
+  return { gpu: "Schede video", cpu: "Processori", scheda_madre: "Schede madri", ssd: "SSD", alimentatore: "Alimentatori", case: "Case", dissipatore: "Dissipatori" }[r.categoria] ?? "Altro";
+}
+const ordinaRicerche = (lista) => [...lista].sort((a, b) =>
+  GRUPPI.indexOf(gruppoRicerca(a)) - GRUPPI.indexOf(gruppoRicerca(b)) || a.nome.localeCompare(b.nome, "it", { numeric: true }));
+// Raggruppa una lista già ordinata: [[gruppo, [ricerche…]], …]
+const perGruppo = (lista) => GRUPPI.map((g) => [g, lista.filter((r) => gruppoRicerca(r) === g)]).filter(([, l]) => l.length);
+const opzioniRicerche = (scelta) => perGruppo(ricerche).map(([g, l]) =>
+  `<optgroup label="${esc(g)}">${l.map((r) => `<option value="${r.id}" ${String(r.id) === String(scelta) ? "selected" : ""}>${esc(r.nome)}</option>`).join("")}</optgroup>`).join("");
 let modelli = [];
 let impostazioni = { budget_mensile: 1000, ricarico_pc_percento: 10, margine_minimo: 150 };
 let filtroStato = "attivi";
@@ -178,7 +194,7 @@ async function caricaTutto() {
     db.from("modelli").select("*").order("categoria").order("valore_usato", { ascending: false }),
     db.from("impostazioni").select("*").eq("id", 1).maybeSingle(),
   ]);
-  ricerche = r.data ?? [];
+  ricerche = ordinaRicerche(r.data ?? []);
   modelli = m.data ?? [];
   if (i.data) impostazioni = i.data;
   mostraCerca();
@@ -220,16 +236,16 @@ async function mostraOfferte() {
           .map(([v, t]) => `<option value="${v}" ${v === filtroStato ? "selected" : ""}>${t}</option>`).join("")}
       </select>
       <select id="filtroRicerca"><option value="">Tutti i componenti</option>
-        ${ricerche.map((r) => `<option value="${r.id}" ${String(r.id) === filtroRicerca ? "selected" : ""}>${esc(r.nome)}</option>`).join("")}</select>
+        ${opzioniRicerche(filtroRicerca)}</select>
     </div>
     <details class="card" id="pannelloEbay">
       <summary><b>⚙️ Componenti su eBay</b> <span class="meta">(${ricerche.length - ebaySpento.size} di ${ricerche.length} attivi)</span></summary>
       <p class="meta">Togli la spunta ai componenti per cui non vuoi più offerte e aste da eBay: il controllo automatico li salta e qui non vedi più i loro annunci eBay (restano salvati, se li riattivi tornano). Non cambia Subito né la ricerca di mercato.</p>
       <div class="azioni"><button class="b" data-ebay-tutti="1">Seleziona tutti</button><button class="b" data-ebay-tutti="0">Deseleziona tutti</button></div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 12px;margin-top:8px">
-        ${Object.entries(CATEGORIE).map(([cat, nomeCat]) => ricerche.filter((r) => r.categoria === cat).map((r) =>
-          `<label><input type="checkbox" data-ebay="${r.id}" ${r.ebay_attivo !== false ? "checked" : ""}> ${esc(r.nome)} <span class="meta">${esc(nomeCat)}</span></label>`).join("")).join("")}
-      </div>
+      ${perGruppo(ricerche).map(([g, l]) => `<div style="margin-top:10px"><b>${esc(g)}</b></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 12px;margin-top:4px">
+        ${l.map((r) => `<label><input type="checkbox" data-ebay="${r.id}" ${r.ebay_attivo !== false ? "checked" : ""}> ${esc(r.nome)}</label>`).join("")}
+      </div>`).join("")}
     </details>
     <div class="filtri">
       ${Object.entries(VISTE).map(([k, [t, l]]) => `<button class="b ${k === vistaOfferte ? "p" : ""}" data-vista="${k}">${t} (${l.length})</button>`).join("")}
@@ -336,10 +352,8 @@ async function cambiaStato(fonte, id, stato, annuncio) {
 // ------------------------------------------------------------ magazzino
 const nomeModello = (id) => modelli.find((m) => m.id === id)?.nome;
 const opzioniModelli = (sel, categoria) => `<option value="">— scegli dal catalogo —</option>` +
-  Object.entries(CATEGORIE).map(([k, v]) => {
-    const lista = modelli.filter((m) => m.categoria === k && (!categoria || categoria === k));
-    return lista.length ? `<optgroup label="${v}">${lista.map((m) => `<option value="${m.id}" ${m.id === sel ? "selected" : ""}>${esc(m.nome)}</option>`).join("")}</optgroup>` : "";
-  }).join("");
+  perGruppo(ordinaRicerche(modelli.filter((m) => !categoria || m.categoria === categoria))).map(([g, lista]) =>
+    `<optgroup label="${esc(g)}">${lista.map((m) => `<option value="${m.id}" ${m.id === sel ? "selected" : ""}>${esc(m.nome)}</option>`).join("")}</optgroup>`).join("");
 
 let componenti = [];
 async function mostraMagazzino() {
@@ -913,7 +927,7 @@ function mostraCerca() {
       <div class="filtri" style="margin-top:12px">
         <select id="csRicerca" style="min-width:220px">
           <option value="">— ricerca personalizzata —</option>
-          ${ricerche.map((r) => `<option value="${r.id}">${esc(r.nome)}</option>`).join("")}
+          ${opzioniRicerche("")}
         </select>
       </div>
       <div class="filtri">
@@ -1248,7 +1262,7 @@ async function ricaricaPrezzi() {
     db.from("ricerche").select("*").order("categoria").order("nome"),
     db.from("modelli").select("*").order("categoria").order("valore_usato", { ascending: false }),
   ]);
-  if (r) ricerche = r;
+  if (r) ricerche = ordinaRicerche(r);
   if (m) modelli = m;
   await Promise.all([mostraMercato(), mostraRicerche(), mostraBuilder()]);
 }
@@ -1265,7 +1279,7 @@ async function mostraRicerche() {
     <table>
       <tr><th>Componente</th><th>Parole cercate</th><th>Riferimento €</th><th>Modalità</th><th>Prezzo max €</th></tr>
       ${ricerche.map((r) => `<tr data-id="${r.id}">
-        <td>${esc(r.nome)}<div class="meta">${esc(CATEGORIE[r.categoria])}</div></td>
+        <td>${esc(r.nome)}<div class="meta">${esc(gruppoRicerca(r))}</div></td>
         <td><code>${esc(r.query)}</code>${r.escludi?.length ? `<div class="meta">esclude: ${esc(r.escludi.join(", "))}</div>` : ""}</td>
         <td><input type="number" data-campo="prezzo_rif" value="${r.prezzo_rif}" style="width:80px"></td>
         <td><select data-campo="prezzo_max_auto" class="${r.prezzo_max_auto === false ? "att" : ""}">
@@ -1280,7 +1294,7 @@ async function mostraRicerche() {
       db.from("ricerche").select("*").order("categoria").order("nome"),
       db.from("impostazioni").select("*").eq("id", 1).maybeSingle(),
     ]);
-    if (r) ricerche = r;
+    if (r) ricerche = ordinaRicerche(r);
     if (i) impostazioni = i;
     mostraRicerche();
   };
