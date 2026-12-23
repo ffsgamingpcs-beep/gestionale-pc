@@ -164,6 +164,7 @@ let filtroStato = "attivi";
 let filtroRicerca = "";
 let vistaOfferte = "convenienti";
 let filtroFonte = ""; // store scelto in Offerte ("" = tutti)
+let mostraVecchi = false; // Offerte: mostra anche gli annunci pubblicati da più dei giorni massimi
 let pannelloEbayAperto = false;
 const eAsta = (a) => a.tipo === "asta";
 function quantoManca(t) {
@@ -247,7 +248,14 @@ async function mostraOfferte() {
   const sconto = (a) => a.sconto_pct != null ? Number(a.sconto_pct) : a.totale != null && rif[a.ricerca_id] ? (1 - a.totale / rif[a.ricerca_id]) * 100 : null;
   // Gli annunci eBay dei componenti spenti restano salvati ma non si vedono
   const ebaySpento = new Set(ricerche.filter((r) => r.ebay_attivo === false).map((r) => r.id));
-  const visibiliTutti = (annunci ?? []).filter((a) => !(a.fonte === "ebay" && ebaySpento.has(a.ricerca_id)));
+  // Età massima (impostazioni.annunci_eta_max_giorni, 60 di partenza): nasconde gli annunci pubblicati da troppo tempo,
+  // mai quelli interessanti, contattati o comprati, né le aste o quelli senza data di pubblicazione
+  const etaMax = Number(impostazioni.annunci_eta_max_giorni ?? 60);
+  const giorniOnline = (a) => a.pubblicato_il ? Math.floor((Date.now() - new Date(a.pubblicato_il)) / 864e5) : null;
+  const troppoVecchio = (a) => !eAsta(a) && giorniOnline(a) > etaMax && (a.stato ?? "nuovo") === "nuovo" && !a.contattato_il;
+  const senzaSpenti = (annunci ?? []).filter((a) => !(a.fonte === "ebay" && ebaySpento.has(a.ricerca_id)));
+  const nascostiVecchi = senzaSpenti.filter(troppoVecchio).length;
+  const visibiliTutti = mostraVecchi ? senzaSpenti : senzaSpenti.filter((a) => !troppoVecchio(a));
   // il filtro per componente si applica qui; i bundle contano per ogni pezzo riconosciuto
   const diComponente = (a, id) => String(a.ricerca_id) === String(id) || (a.bundle && (a.bundle_pezzi ?? []).some((p) => String(p.ricerca_id) === String(id)));
   const delComponente = filtroRicerca ? visibiliTutti.filter((a) => diComponente(a, filtroRicerca)) : visibiliTutti;
@@ -300,6 +308,10 @@ async function mostraOfferte() {
       <button class="b ${!filtroFonte ? "p" : ""}" data-fonte-filtro="">Tutti (${perStore.length})</button>
       ${Object.entries(FONTI).map(([f, nome]) => `<button class="b ${filtroFonte === f ? "p" : ""}" data-fonte-filtro="${f}" ${!contaStore(f) && filtroFonte !== f ? 'style="opacity:.5"' : ""}>${nome} (${contaStore(f)})</button>`).join("")}
     </div>
+    <div class="filtri">
+      <label class="meta">Nascondi gli annunci pubblicati da più di <input type="number" id="etaMaxAnnunci" min="1" max="3650" value="${etaMax}" style="width:64px"> giorni</label>
+      ${nascostiVecchi || mostraVecchi ? `<label class="meta"><input type="checkbox" id="mostraVecchi" ${mostraVecchi ? "checked" : ""}> mostrali lo stesso (${nascostiVecchi})</label>` : ""}
+    </div>
     <p class="meta">${{
       convenienti: "Offerte a prezzo fisso, dalla più conveniente: conta quanto costano sotto il prezzo di riferimento, spedizione inclusa. Le aste sono a parte, perché il prezzo può ancora salire.",
       aste: "Aste in corso, da quella che finisce prima. Il prezzo è l'offerta attuale e può ancora salire.",
@@ -319,7 +331,7 @@ async function mostraOfferte() {
               <span class="chip">${esc(FONTI[a.fonte] ?? a.fonte)}</span>
               ${a.bundle ? (a.bundle_pezzi ?? []).map((p) => `<span class="chip">${esc(p.nome ?? nomeRicerca[p.ricerca_id] ?? "?")}${p.rif ? ` · ${euro(p.rif)}` : ""}</span>`).join("") || `<span class="chip">pezzi non riconosciuti</span>`
                 : `<span class="chip">${esc(nomeRicerca[a.ricerca_id] ?? "")}</span>`}
-              ${[a.tipo, a.condizione, a.luogo].filter(Boolean).map(esc).join(" · ")} · trovato ${quando(a.trovato_il)}
+              ${[a.tipo, a.condizione, a.luogo].filter(Boolean).map(esc).join(" · ")} · trovato ${quando(a.trovato_il)}${giorniOnline(a) != null ? ` · <span class="${giorniOnline(a) > etaMax ? "neg" : ""}">online da ${giorniOnline(a)} giorni</span>` : ""}
             </div>
           </div>
           <div>
@@ -344,6 +356,15 @@ async function mostraOfferte() {
         </div>
       </div>`).join("")}`;
   $("#filtroStato").onchange = (e) => { filtroStato = e.target.value; mostraOfferte(); };
+  $("#etaMaxAnnunci").onchange = async (e) => {
+    const v = Number(e.target.value);
+    if (!(Number.isInteger(v) && v >= 1 && v <= 3650)) return alert("Scrivi un numero di giorni tra 1 e 3650.");
+    const { error } = await db.from("impostazioni").update({ annunci_eta_max_giorni: v }).eq("id", 1);
+    if (error) return alert("Errore: " + error.message);
+    impostazioni.annunci_eta_max_giorni = v;
+    mostraOfferte();
+  };
+  if ($("#mostraVecchi")) $("#mostraVecchi").onchange = (e) => { mostraVecchi = e.target.checked; mostraOfferte(); };
   $("#filtroRicerca").onchange = (e) => { filtroRicerca = e.target.value; mostraOfferte(); };
   el.querySelectorAll("[data-vista]").forEach((b) => b.onclick = () => { vistaOfferte = b.dataset.vista; mostraOfferte(); });
   el.querySelectorAll("[data-fonte-filtro]").forEach((b) => b.onclick = () => { filtroFonte = b.dataset.fonteFiltro; mostraOfferte(); });
@@ -1041,6 +1062,7 @@ function bloccoComponente(p, ricerca, numero) {
     `Parole da cercare: ${p.parole}`,
     `Escludi annunci che contengono: ${p.escludi || "nessuna parola"}`,
     `Prezzo: ${p.min ? "da " + p.min + " € " : ""}fino a ${p.max || "?"} € spedizione inclusa`,
+    `Età massima: scarta gli annunci pubblicati da più di ${impostazioni.annunci_eta_max_giorni ?? 60} giorni; salva la data di pubblicazione in pubblicato_il (vuota se non si vede).`,
     ricerca?.prezzo_max ? `Massimo consigliato per comprare: ${ricerca.prezzo_max} €. Gli annunci tra ${ricerca.prezzo_max} € e il prezzo massimo sono "da trattare": salvali lo stesso e segnalali con il prezzo da proporre (${ricerca.prezzo_max} €).` : "",
     `Consegna: ${CONSEGNE[p.consegna]}${p.consegna !== "spedizione" ? ` (ritiro in zona: ${ZONE[p.zona]})` : ""}`,
     p.note ? `Altre indicazioni: ${p.note}` : "",
