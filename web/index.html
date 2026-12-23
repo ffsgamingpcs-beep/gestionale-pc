@@ -719,7 +719,9 @@ async function mostraBuilder() {
 
 // Schede madri: socket, marca dei processori supportati e memoria accanto al nome (es. "AM5 · AMD · DDR5")
 const marcaSocket = (socket) => /^AM/i.test(socket ?? "") ? "AMD" : /^LGA/i.test(socket ?? "") ? "Intel" : "";
-const specificheMadre = (m) => m.categoria !== "scheda_madre" ? "" : [m.socket, marcaSocket(m.socket), m.memoria].filter(Boolean).join(" · ");
+// Processori: solo il socket (es. "AM5"); schede madri: socket, marca e memoria
+const specificheMadre = (m) => m.categoria === "cpu" ? (m.socket ?? "")
+  : m.categoria !== "scheda_madre" ? "" : [m.socket, marcaSocket(m.socket), m.memoria].filter(Boolean).join(" · ");
 function etichettaOpzione(o) {
   const nome = o.modello.nome + (specificheMadre(o.modello) ? ` [${specificheMadre(o.modello)}]` : "");
   if (o.tipo === "magazzino") return o.componente.consegna === "spedito"
