@@ -6,7 +6,7 @@
 // Corpo: { ricerca_id, min?, max?, parole?: string[], escludi?: string[] }
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
-  type Bundle, chiaveTitolo, daEbay, escluso, type Impostazioni, perRicambi, type Ricerca, riconosciBundle, valuta, varianteGiusta,
+  type Bundle, chiaveTitolo, daEbay, escluso, type Impostazioni, perRicambi, type Ricerca, riconosciBundle, troppoVecchio, valuta, varianteGiusta,
 } from "../_shared/filtri.ts";
 import { corrisponde } from "../ricevi-email/estrai.ts";
 
@@ -89,6 +89,10 @@ Deno.serve(async (req) => {
   const candidati: { riga: Record<string, unknown>; venditore: string }[] = [];
   // deno-lint-ignore no-explicit-any
   const proposte = (it: any) => ((it.buyingOptions ?? []) as string[]).includes("BEST_OFFER");
+  // età massima (impostazioni.annunci_eta_max_giorni): i nuovi più vecchi non si salvano; le date completano i salvati
+  const maxGiorni = Number((imp as Record<string, unknown>).annunci_eta_max_giorni ?? 60);
+  const date = new Map<string, string>();
+  let vecchi = 0;
 
   for (const q of parole) {
     for (let pagina = 0; pagina < MAX_PAGINE; pagina++) {
@@ -126,6 +130,8 @@ Deno.serve(async (req) => {
           visti.add(String(v.itemId));
         }
         const a = daEbay(it);
+        if (a.pubblicato_il) date.set(a.id_esterno, a.pubblicato_il);
+        if (troppoVecchio(a, maxGiorni)) { vecchi++; continue; }
         const venditore = String(grezzo.seller?.username ?? ""); // solo in memoria, per i duplicati
         const b: Bundle | null = riconosciBundle(a.titolo, tutte, impB);
         if (b) {
@@ -197,6 +203,7 @@ Deno.serve(async (req) => {
       continue;
     }
     const a = daEbay(it);
+    if (a.pubblicato_il) date.set(s.id_esterno, a.pubblicato_il);
     const t = Math.round((a.prezzo + (a.spedizione ?? 0)) * 100) / 100;
     if (t !== Number(s.totale)) {
       await db.from("annunci").update({ prezzo: a.prezzo, spedizione: a.spedizione, totale: t, sconto_pct: sconto(t) })
@@ -215,5 +222,13 @@ Deno.serve(async (req) => {
     if (error) errori.push(error.message);
     else nuovi += data?.length ?? 0;
   }
-  return risposta({ trovati, nuovi, aggiornati, non_disponibili: nonDisponibili, chiamate, errori, min, max, parole });
+  // annunci già salvati senza data di pubblicazione: la si scrive ora
+  const ids = [...date.keys()];
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data } = await db.from("annunci").select("id_esterno").eq("fonte", "ebay").is("pubblicato_il", null).in("id_esterno", ids.slice(i, i + 100));
+    for (const x of (data ?? []) as { id_esterno: string }[]) {
+      await db.from("annunci").update({ pubblicato_il: date.get(x.id_esterno) }).eq("fonte", "ebay").eq("id_esterno", x.id_esterno);
+    }
+  }
+  return risposta({ trovati, troppo_vecchi: vecchi, nuovi, aggiornati, non_disponibili: nonDisponibili, chiamate, errori, min, max, parole });
 });

@@ -29,6 +29,7 @@ export interface Annuncio {
   url: string;
   scade_il?: string | null;
   num_offerte?: number | null;
+  pubblicato_il?: string | null;
 }
 
 /** Ritorna { totale, sconto_pct } se l'annuncio è un'offerta valida, altrimenti null.
@@ -88,6 +89,7 @@ export function daEbay(it: any): Annuncio {
     url: it.itemWebUrl ?? "",
     scade_il: asta ? (it.itemEndDate ?? null) : null,
     num_offerte: asta ? Number(it.bidCount ?? 0) : null,
+    pubblicato_il: it.itemCreationDate ?? null,
   };
 }
 
@@ -183,6 +185,13 @@ export function riconosciBundle(titolo: string, ricerche: Ricerca[], imp: Impost
   }
   if (PAROLE_BUNDLE.test(titolo) && distinti.length >= 2) return fine(distinti.map(pezzo), false);
   return null;
+}
+
+/** true se l'annuncio a prezzo fisso è stato pubblicato più di maxGiorni fa (le aste e le date mancanti passano). */
+export function troppoVecchio(a: Annuncio, maxGiorni: number): boolean {
+  if (a.tipo === "asta" || !a.pubblicato_il || !(maxGiorni > 0)) return false;
+  const t = Date.parse(a.pubblicato_il);
+  return Number.isFinite(t) && Date.now() - t > maxGiorni * 86400_000;
 }
 
 /** Titolo normalizzato per riconoscere gli annunci duplicati o ripubblicati. */

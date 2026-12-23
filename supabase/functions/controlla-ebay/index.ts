@@ -6,7 +6,7 @@
 // SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY sono forniti da Supabase.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
-  type Bundle, chiaveTitolo, daEbay, escluso, type Impostazioni, perRicambi, type Ricerca, riconosciBundle, valuta, varianteGiusta,
+  type Bundle, chiaveTitolo, daEbay, escluso, type Impostazioni, perRicambi, type Ricerca, riconosciBundle, troppoVecchio, valuta, varianteGiusta,
 } from "../_shared/filtri.ts";
 import { corrisponde } from "../ricevi-email/estrai.ts";
 
@@ -114,7 +114,7 @@ async function aggiornaAste(
     const sconto = Number(r.prezzo_rif) > 0 ? Math.round((1 - totale / Number(r.prezzo_rif)) * 1000) / 10 : 0;
     await db.from("annunci").update({
       prezzo: a.prezzo, spedizione: a.spedizione, totale: Math.round(totale * 100) / 100, sconto_pct: sconto,
-      num_offerte: a.num_offerte, scade_il: a.scade_il ?? undefined,
+      num_offerte: a.num_offerte, scade_il: a.scade_il ?? undefined, pubblicato_il: a.pubblicato_il ?? undefined,
     }).eq("fonte", "ebay").eq("id_esterno", salvata.id_esterno);
   }
 }
@@ -208,6 +208,18 @@ async function togliDuplicati(db: any, candidati: Candidato[]): Promise<Record<s
   return tenute;
 }
 
+/** Annunci già salvati senza data di pubblicazione: la si scrive appena eBay li ripropone. */
+// deno-lint-ignore no-explicit-any
+async function completaDate(db: any, date: Map<string, string>) {
+  const ids = [...date.keys()];
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data } = await db.from("annunci").select("id_esterno").eq("fonte", "ebay").is("pubblicato_il", null).in("id_esterno", ids.slice(i, i + 100));
+    for (const r of (data ?? []) as { id_esterno: string }[]) {
+      await db.from("annunci").update({ pubblicato_il: date.get(r.id_esterno) }).eq("fonte", "ebay").eq("id_esterno", r.id_esterno);
+    }
+  }
+}
+
 Deno.serve(async (req) => {
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   // Solo pg_cron conosce questo codice (tabella "segreti_interni", leggibile solo lato server)
@@ -257,6 +269,9 @@ Deno.serve(async (req) => {
   const limiteTrattare = (r: Ricerca) => Math.max(Number(r.prezzo_max), Math.round(Number(r.prezzo_rif) * (1 + sopraRif / 100)));
   // deno-lint-ignore no-explicit-any
   const proposte = (it: any) => ((it.buyingOptions ?? []) as string[]).includes("BEST_OFFER");
+  // età massima (Francesco, 23/12): i nuovi annunci a prezzo fisso pubblicati da più di N giorni non si salvano
+  const maxGiorni = Number((imp as Record<string, unknown>).annunci_eta_max_giorni ?? 60);
+  const date = new Map<string, string>(); // data di pubblicazione di tutto ciò che si vede, per completare i salvati
 
   // il venditore serve solo qui, per i duplicati: non si salva
   const candidati: Candidato[] = [];
@@ -268,6 +283,8 @@ Deno.serve(async (req) => {
         const it = await varianteDaGruppo(token, grezzo, r, gruppi, visti);
         if (!it) continue;
         const a = daEbay(it);
+        if (a.pubblicato_il) date.set(a.id_esterno, a.pubblicato_il);
+        if (troppoVecchio(a, maxGiorni)) continue;
         const venditore = String(grezzo.seller?.username ?? "");
         // più componenti nello stesso annuncio: va tra i bundle, non tra le offerte del singolo pezzo
         const b = riconosciBundle(a.titolo, tutte, impB);
@@ -291,6 +308,8 @@ Deno.serve(async (req) => {
           // inserzioni con varianti: non si sa quale combinazione costa quel prezzo, quindi fuori
           if (it.itemGroupHref || !/\|0$/.test(String(it.itemId ?? ""))) continue;
           const a = daEbay(it);
+          if (a.pubblicato_il) date.set(a.id_esterno, a.pubblicato_il);
+          if (troppoVecchio(a, maxGiorni)) continue;
           const b = riconosciBundle(a.titolo, tutte, impB);
           if (!b || b.pezzi.length < 2) continue;
           const riga = rigaBundle(a, b, impB);
@@ -313,6 +332,7 @@ Deno.serve(async (req) => {
     if (error) errori.push(error.message);
     else nuovi += data?.length ?? 0;
   }
+  await completaDate(db, date);
   // gruppi letti in questo giro (anche quelli scartati), per ricerca: non si rileggono per 24 ore.
   // Le ricerche diverse dello stesso gruppo nello stesso giro usano la cache in memoria.
   if (nuoviVisti.length) await db.from("ebay_gruppi_visti").upsert(nuoviVisti, { onConflict: "gruppo" });
