@@ -1243,7 +1243,7 @@ function mostraCerca() {
       } });
       esiti.push({ ricerca_id: ricerca.id, nome: ricerca.nome, ...(error ? { errore: error.message } : data) });
       righe.push(error ? `${ricerca.nome}: errore (${error.message})`
-        : `${ricerca.nome}${data?.max ? ` (${data.min ?? 0}-${data.max} €)` : ""}: ${data?.trovati ?? 0} trovati, ${data?.nuovi ?? 0} nuovi, ${data?.aggiornati ?? 0} prezzi aggiornati, ${data?.non_disponibili ?? 0} non più disponibili${data?.errori?.length ? ` (problemi: ${[].concat(data.errori).join(", ")})` : ""}`);
+        : `${ricerca.nome}${data?.max ? ` (${data.min ?? 0}-${data.max} €)` : ""}: ${data?.trovati ?? 0} trovati, ${data?.nuovi ?? 0} nuovi, ${data?.aggiornati ?? 0} prezzi aggiornati, ${data?.non_disponibili ?? 0} non più disponibili${data?.troppo_vecchi ? `, ${data.troppo_vecchi} scartati perché troppo vecchi` : ""}${data?.errori?.length ? ` (problemi: ${[].concat(data.errori).join(", ")})` : ""}`);
     }
     $("#csEsito").textContent = "eBay ✓ " + righe.join(" · ") + ". I nuovi sono in Offerte.";
     e.target.disabled = false;
