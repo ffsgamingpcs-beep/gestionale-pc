@@ -717,12 +717,16 @@ async function mostraBuilder() {
   disegnaBuilder();
 }
 
+// Schede madri: socket, marca dei processori supportati e memoria accanto al nome (es. "AM5 · AMD · DDR5")
+const marcaSocket = (socket) => /^AM/i.test(socket ?? "") ? "AMD" : /^LGA/i.test(socket ?? "") ? "Intel" : "";
+const specificheMadre = (m) => m.categoria !== "scheda_madre" ? "" : [m.socket, marcaSocket(m.socket), m.memoria].filter(Boolean).join(" · ");
 function etichettaOpzione(o) {
+  const nome = o.modello.nome + (specificheMadre(o.modello) ? ` [${specificheMadre(o.modello)}]` : "");
   if (o.tipo === "magazzino") return o.componente.consegna === "spedito"
-    ? `🚚 ${o.modello.nome} (spedito, in arrivo, ${euro(o.costo)})`
-    : `📦 ${o.modello.nome} (in magazzino, ${euro(o.costo)})`;
-  if (o.tipo === "offerta") return `🔔 ${o.modello.nome} (offerta ${FONTI[o.annuncio.fonte] ?? o.annuncio.fonte}, ${euro(o.costo)})`;
-  return `🔍 ${o.modello.nome} (da cercare, max ${euro(o.costo)})`;
+    ? `🚚 ${nome} (spedito, in arrivo, ${euro(o.costo)})`
+    : `📦 ${nome} (in magazzino, ${euro(o.costo)})`;
+  if (o.tipo === "offerta") return `🔔 ${nome} (offerta ${FONTI[o.annuncio.fonte] ?? o.annuncio.fonte}, ${euro(o.costo)})`;
+  return `🔍 ${nome} (da cercare, max ${euro(o.costo)})`;
 }
 
 function disegnaBuilder() {
