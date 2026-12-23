@@ -108,7 +108,7 @@
       <button data-tab="offerte" class="on">Offerte</button>
       <button data-tab="magazzino">Magazzino</button>
       <button data-tab="builder">Builder</button>
-      <button data-tab="cerca">Cerca su Subito, FB, Vinted, eBay</button>
+      <button data-tab="cerca">Ricerca semi manuale</button>
       <button data-tab="mercato">Ricerca di mercato</button>
       <button data-tab="ricerche">Ricerche</button>
     </nav>
@@ -319,7 +319,7 @@ async function mostraOfferte() {
       tutte: "Tutti i prodotti trovati, dal più recente (i bundle sono nella loro sezione).",
     }[vistaOfferte]}</p>
     ${error ? `<div class="card err">${esc(error.message)}</div>` : ""}
-    ${!lista.length ? `<div class="card vuoto">${vistaOfferte === "aste" ? "Nessuna asta in corso tra le offerte trovate." : `Nessun prodotto per ora. Usa la pagina "Cerca su Subito, FB, Vinted, eBay": i prodotti trovati compaiono qui.`}</div>` : ""}
+    ${!lista.length ? `<div class="card vuoto">${vistaOfferte === "aste" ? "Nessuna asta in corso tra le offerte trovate." : `Nessun prodotto per ora. Usa la pagina "Ricerca semi manuale": i prodotti trovati compaiono qui.`}</div>` : ""}
     ${lista.map((a) => `
       <div class="card stato-${a.stato}">
         <div class="riga">
@@ -715,6 +715,7 @@ async function mostraBuilder() {
     pronti, daCompletare,
   };
   disegnaBuilder();
+  disegnaConsigli();
 }
 
 // Schede madri: socket, marca dei processori supportati e memoria accanto al nome (es. "AM5 · AMD · DDR5")
@@ -1105,8 +1106,9 @@ function mostraCerca() {
     }));
   const el = $("#tab-cerca");
   el.innerHTML = `
+    <div class="card" id="csConsigli"><h2 class="sez" style="margin-top:0">📊 Cosa cercare</h2><p class="meta">Caricamento…</p></div>
     <div class="card">
-      <h2 class="sez" style="margin-top:0">🔎 Cerca su Subito, Facebook Marketplace, Vinted ed eBay</h2>
+      <h2 class="sez" style="margin-top:0">🔎 Ricerca semi manuale: Subito, Facebook Marketplace, Vinted ed eBay</h2>
       <p class="meta">Scegli il componente, i siti e i parametri. I pulsanti ↗️ aprono i risultati filtrati: su Subito ai risultati filtrati (con ritiro e spedizione insieme sono due ricerche: una nella tua zona, una sugli annunci spediti da tutta Italia); su Facebook Marketplace la ricerca è intorno a Legnago (60 km per il solo ritiro, 250 km altrimenti); Vinted è solo con spedizione da tutta Italia, quindi non compare con "Solo ritiro a mano". eBay: "Cerca su eBay ora" fa una ricerca completa dal server (usato a prezzo fisso, tutte le pagine, anche gli annunci vecchi che il controllo ogni 10 minuti non vede), aggiorna i prezzi degli annunci eBay già trovati e toglie quelli non più disponibili; i risultati arrivano subito in Offerte, senza Claude. "Chiedi a Claude" copia una richiesta pronta: incollala nella chat del progetto e Claude controlla gli annunci per te e mette quelli buoni nella pagina Offerte (serve il PC acceso con l'app Claude aperta).</p>
       <div class="filtri" style="margin-top:12px">
         <select id="csRicerca" style="min-width:220px">
@@ -1266,7 +1268,7 @@ function mostraCerca() {
       origine, voci: voci.map(({ p, ricerca }) => ({ ricerca_id: ricerca?.id ?? null, nome: ricerca?.nome ?? null, ...p, siti: origine === "ebay" ? "ebay" : sitiClaude(p).join(",") })),
     }).select("id").single();
     if (error) console.warn("storico non salvato:", error.message);
-    disegnaStorico();
+    disegnaStorico(); disegnaConsigli();
     return data;
   }
   async function disegnaStorico() {
@@ -1311,6 +1313,64 @@ function mostraCerca() {
   disegnaLista();
   compila();
   disegnaStorico();
+  disegnaConsigli();
+}
+
+// ------------------------------------------------------------ cosa cercare (ricerca semi manuale)
+// Per ogni componente: quando l'hai cercato l'ultima volta qui (storico) e se serve per le tue build.
+// Priorità: prima i pezzi "da cercare" nelle build predefinite (100 punti per build), poi chi non è mai stato
+// cercato (60) o è stato cercato da più tempo (2 punti al giorno, fino a 30 giorni). I componenti in pausa 🚫 vanno in fondo.
+async function disegnaConsigli() {
+  const box = $("#csConsigli");
+  if (!box) return;
+  const { data, error } = await db.from("storico_ricerche").select("creata_il, voci").order("creata_il", { ascending: false }).limit(500);
+  const ultima = {}, volte = {};
+  for (const x of data ?? []) for (const v of x.voci ?? []) {
+    if (v.ricerca_id == null) continue;
+    volte[v.ricerca_id] = (volte[v.ricerca_id] ?? 0) + 1;
+    if (!ultima[v.ricerca_id]) ultima[v.ricerca_id] = x.creata_il;
+  }
+  // pezzi "da cercare" nelle build predefinite (calcolate dal builder)
+  const serveIn = {};
+  for (const b of B.sezioni?.mie ?? []) for (const o of Object.values(b.pezzi ?? {}))
+    if (o?.tipo === "da_cercare") serveIn[o.modello.id] = (serveIn[o.modello.id] ?? 0) + 1;
+  const righe = ricerche.map((r) => {
+    const giorni = ultima[r.id] ? Math.floor((Date.now() - new Date(ultima[r.id])) / 864e5) : null;
+    const build = r.modello_id ? serveIn[r.modello_id] ?? 0 : 0;
+    const pausa = r.mercato_attivo === false;
+    const punti = pausa ? -1 : build * 100 + (giorni == null ? 60 : Math.min(giorni, 30) * 2);
+    const motivi = [build ? `serve in ${build} build` : "", giorni == null ? "mai cercato" : giorni === 0 ? "cercato oggi" : `cercato ${giorni} ${giorni === 1 ? "giorno" : "giorni"} fa`].filter(Boolean);
+    return { r, giorni, build, pausa, punti, motivi };
+  });
+  const consigliati = righe.filter((x) => !x.pausa && (x.build || x.giorni == null || x.giorni >= 7)).sort((a, b) => b.punti - a.punti).slice(0, 5);
+  const colore = (g) => g == null || g > 21 ? "var(--ko)" : g >= 7 ? "var(--warn)" : "var(--ok)";
+  const barra = (g) => `<div style="background:var(--bd);border-radius:4px;height:8px;width:120px" title="${g == null ? "mai cercato" : g + " giorni fa"}">
+    <div style="height:8px;border-radius:4px;background:${colore(g)};width:${g == null ? 100 : Math.max(6, Math.min(g, 30) / 30 * 100)}%"></div></div>`;
+  box.innerHTML = `<h2 class="sez" style="margin-top:0">📊 Cosa cercare</h2>
+    ${error ? `<div class="err">${esc(error.message)}</div>` : ""}
+    <p class="meta">Prima i pezzi che mancano alle tue build predefinite, poi quelli mai cercati qui o cercati da più tempo. I componenti in pausa 🚫 non vengono consigliati.</p>
+    ${consigliati.length ? `<div style="display:flex;flex-direction:column;gap:6px;margin:8px 0">${consigliati.map((x, i) => `
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <b style="min-width:20px">${i + 1}.</b> <span style="min-width:180px">${esc(x.r.nome)}</span>
+        <span class="meta" style="flex:1;min-width:160px">${esc(x.motivi.join(" · "))}</span>
+        <button class="b p" data-prepara="${x.r.id}">Prepara la ricerca</button>
+      </div>`).join("")}</div>` : `<p class="pos">Niente di urgente: hai cercato tutto negli ultimi 7 giorni.</p>`}
+    <details style="margin-top:6px"><summary class="meta">Tutti i componenti (${righe.length}) · ultima ricerca semi manuale</summary>
+      <div style="overflow-x:auto"><table><thead><tr><th>Componente</th><th>Ultima ricerca</th><th></th><th>Volte</th><th>Build</th><th></th></tr></thead><tbody>
+      ${perGruppo(righe.map((x) => x.r)).map(([g, lista]) => `<tr><td colspan="6" class="meta"><b>${esc(g)}</b></td></tr>` + lista.map((r) => {
+        const x = righe.find((y) => y.r === r);
+        return `<tr style="${x.pausa ? "opacity:.5" : ""}"><td>${esc(r.nome)}${x.pausa ? " 🚫" : ""}</td>
+          <td>${x.giorni == null ? "mai" : quando(ultima[r.id])}</td><td>${barra(x.giorni)}</td><td>${volte[r.id] ?? 0}</td>
+          <td>${x.build || ""}</td><td><button class="b" data-prepara="${r.id}">Prepara</button></td></tr>`;
+      }).join("")).join("")}
+      </tbody></table></div>
+    </details>`;
+  box.querySelectorAll("[data-prepara]").forEach((b) => b.onclick = () => {
+    const sel = $("#csRicerca");
+    sel.value = b.dataset.prepara;
+    sel.dispatchEvent(new Event("change"));
+    sel.closest(".card").scrollIntoView({ behavior: "smooth" });
+  });
 }
 
 // ------------------------------------------------------------ ricerca di mercato
