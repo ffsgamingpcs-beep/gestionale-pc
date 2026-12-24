@@ -8,6 +8,8 @@ export interface Ricerca {
   escludi: string[];
   prezzo_max: number;
   prezzo_rif: number;
+  /** % del riferimento sotto cui un annuncio a prezzo fisso è scartato (default 40, modificabile da Francesco) */
+  scarta_sotto_pct?: number | null;
 }
 
 export interface Impostazioni {
@@ -43,13 +45,19 @@ export function escluso(titolo: string, r: Ricerca, imp: Impostazioni): boolean 
   return [...(imp.parole_escluse_globali ?? []), ...(r.escludi ?? [])].map(norm).some((w) => w.trim() !== "" && t.includes(w));
 }
 
+/** Frazione del riferimento sotto cui si scarta (ricerche.scarta_sotto_pct, default 40%). */
+export function sogliaScarto(r: Ricerca): number {
+  const p = Number(r.scarta_sotto_pct ?? 40);
+  return Number.isFinite(p) ? Math.min(Math.max(p, 0), 95) / 100 : 0.4;
+}
+
 export function valuta(a: Annuncio, r: Ricerca, imp: Impostazioni): { totale: number; sconto_pct: number } | null {
   if (escluso(a.titolo, r, imp)) return null;
   const totale = a.prezzo + (a.spedizione ?? 0);
   if (totale > Number(r.prezzo_max)) return null;
-  // sotto il 40% del riferimento è quasi sempre un accessorio, una scatola o un pezzo rotto;
+  // sotto scarta_sotto_pct (40% di partenza) del riferimento è quasi sempre un accessorio, una scatola o un pezzo rotto;
   // non vale per le aste, che partono basse e salgono
-  if (a.tipo !== "asta" && totale < Number(r.prezzo_rif) * 0.4) return null;
+  if (a.tipo !== "asta" && totale < Number(r.prezzo_rif) * sogliaScarto(r)) return null;
   const sconto = Number(r.prezzo_rif) > 0 ? (1 - totale / Number(r.prezzo_rif)) * 100 : 0;
   return { totale: Math.round(totale * 100) / 100, sconto_pct: Math.round(sconto * 10) / 10 };
 }

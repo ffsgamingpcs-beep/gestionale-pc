@@ -6,7 +6,7 @@
 // Corpo: { ricerca_id, min?, max?, parole?: string[], escludi?: string[] }
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
-  type Bundle, chiaveTitolo, daEbay, escluso, type Impostazioni, perRicambi, type Ricerca, riconosciBundle, troppoVecchio, valuta, varianteGiusta,
+  type Bundle, chiaveTitolo, daEbay, escluso, type Impostazioni, perRicambi, type Ricerca, riconosciBundle, sogliaScarto, troppoVecchio, valuta, varianteGiusta,
 } from "../_shared/filtri.ts";
 import { corrisponde } from "../ricevi-email/estrai.ts";
 
@@ -70,12 +70,13 @@ Deno.serve(async (req) => {
   const limite = Math.max(Number(r.prezzo_max), Math.round(rif * (1 + Number(impT.cerca_sopra_rif_pct ?? 0) / 100)));
   const num = (v: unknown) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
   const max = num(corpo?.max) ?? limite;
-  const min = num(corpo?.min) ?? Math.round(rif * 0.4);
+  const min = num(corpo?.min) ?? Math.round(rif * sogliaScarto(r as Ricerca));
   const parole: string[] = (Array.isArray(corpo?.parole) ? corpo.parole : [r.query])
     .map((p: unknown) => String(p ?? "").trim().toLowerCase()).filter(Boolean).slice(0, MAX_PAROLE);
   if (!parole.length) parole.push(r.query);
   const escludi = [...(r.escludi ?? []), ...(Array.isArray(corpo?.escludi) ? corpo.escludi.map(String) : [])];
-  const rr: Ricerca = { ...(r as Ricerca), escludi, prezzo_max: max };
+  // un minimo scelto a mano vale anche come limite di scarto
+  const rr: Ricerca = { ...(r as Ricerca), escludi, prezzo_max: max, ...(num(corpo?.min) !== null && rif > 0 ? { scarta_sotto_pct: (min / rif) * 100 } : {}) };
 
   if (!Deno.env.get("EBAY_CLIENT_ID")) return risposta({ errore: "chiavi eBay non configurate" }, 503);
   let token: string;
