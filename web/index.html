@@ -308,7 +308,7 @@ async function mostraOfferte() {
     <div class="filtri">
       ${[["attivi", "🆕 Da valutare"], ["interessante", "⭐ Interessanti"], ["contattati", "📞 Contattati"], ["comprato", "✅ Comprati"], ["scartato", "✕ Scartati"], ["tutti", "Tutti"]]
         .map(([v, t]) => `<button class="b ${v === filtroStato ? "p" : ""}" data-stato-filtro="${v}">${t}</button>`).join("")}
-      ${filtroStato === "attivi" ? `<label style="margin-left:8px"><input type="checkbox" id="nascondiPreferiti" ${nascondiPreferiti ? "checked" : ""}> Nascondi i ⭐ preferiti</label>` : ""}
+      ${filtroStato === "attivi" ? `<label style="margin-left:8px"><input type="checkbox" id="nascondiPreferiti" ${nascondiPreferiti ? "checked" : ""}> Nascondi i ⭐ preferiti e i contattati</label>` : ""}
       ${filtroStato === "scartato" ? `<span class="meta" style="margin-left:8px">Gli scartati si eliminano da soli 24 ore dopo lo scarto: fino ad allora puoi ripristinarli.</span>` : ""}
     </div>
     <div class="filtri">
@@ -1123,7 +1123,6 @@ function linkDaUsare(p) {
 }
 
 // Quanti componenti al massimo in una sola richiesta a Claude (cambia qui se serve)
-const CONSIGLI_ALLA_VOLTA = 3; // "Cosa cercare" ne propone 3 alla volta; la richiesta non ha limite
 // Prezzo massimo automatico per cercare = riferimento + percentuale (0 = il riferimento stesso). Sopra il massimo consigliato
 // per comprare (prezzo max della ricerca) gli annunci sono "da trattare".
 // Prezzo minimo automatico: ricerche.scarta_sotto_pct del riferimento (40% di partenza, come la soglia di eBay sul server), toglie scatole, cavi e accessori in cima all'ordine per prezzo
@@ -1186,7 +1185,7 @@ function mostraCerca() {
   }
   const el = $("#tab-cerca");
   el.innerHTML = `
-    <div class="card" id="csConsigli"><h2 class="sez" style="margin-top:0">📊 Cosa cercare</h2><p class="meta">Caricamento…</p></div>
+    <div class="card" id="csConsigli"><h2 class="sez" style="margin-top:0">📬 Nuovi annunci su Subito</h2><p class="meta">Caricamento…</p></div>
     <div class="card">
       <h2 class="sez" style="margin-top:0">🔎 Ricerca semi manuale: Subito, Facebook Marketplace, Vinted ed eBay</h2>
       <p class="meta">Scegli il componente, i siti e i parametri. I pulsanti ↗️ aprono i risultati filtrati: su Subito ai risultati filtrati (con ritiro e spedizione insieme sono due ricerche: una nella tua zona, una sugli annunci spediti da tutta Italia); su Facebook Marketplace la ricerca è intorno a Legnago (per il solo ritiro 40 km con la zona "Entro 40 km da Legnago", altrimenti 60 km; 250 km con la spedizione); Vinted è solo con spedizione da tutta Italia, quindi non compare con "Solo ritiro a mano". eBay: "Cerca su eBay ora" fa una ricerca completa dal server (usato a prezzo fisso, tutte le pagine, anche gli annunci vecchi che il controllo ogni 10 minuti non vede), aggiorna i prezzi degli annunci eBay già trovati e toglie quelli non più disponibili; i risultati arrivano subito in Offerte, senza Claude. "Chiedi a Claude" copia una richiesta pronta: incollala nella chat del progetto e Claude controlla gli annunci per te e mette quelli buoni nella pagina Offerte (serve il PC acceso con l'app Claude aperta).</p>
@@ -1362,12 +1361,26 @@ function mostraCerca() {
   async function disegnaStorico() {
     const box = $("#csStorico");
     if (!box) return;
-    const { data, error } = await db.from("storico_ricerche").select("*").order("creata_il", { ascending: false }).limit(30);
-    const righe = data ?? [];
+    const { data, error } = await db.from("storico_ricerche").select("*").order("creata_il", { ascending: false }).limit(300);
+    // Ordine e filtro scelti da Francesco, salvati nel browser
+    const ORDINI = { recente: "Più recenti", vecchia: "Meno recenti", piuComp: "Più componenti", menoComp: "Meno componenti",
+      piuTrovati: "Più annunci trovati", menoTrovati: "Meno annunci trovati", piuNuovi: "Più annunci nuovi" };
+    const ord = localStorage.getItem("storicoOrdine") || "recente", dove = localStorage.getItem("storicoDove") || "";
+    const num = (x) => x ?? -1, t = (x) => new Date(x.creata_il).getTime();
+    const cmp = { recente: (a, b) => t(b) - t(a), vecchia: (a, b) => t(a) - t(b),
+      piuComp: (a, b) => b.voci.length - a.voci.length || t(b) - t(a), menoComp: (a, b) => a.voci.length - b.voci.length || t(b) - t(a),
+      piuTrovati: (a, b) => num(b.trovati) - num(a.trovati) || t(b) - t(a), menoTrovati: (a, b) => num(a.trovati) - num(b.trovati) || t(b) - t(a),
+      piuNuovi: (a, b) => num(b.nuovi) - num(a.nuovi) || t(b) - t(a) }[ord] ?? ((a, b) => t(b) - t(a));
+    const tutte = data ?? [];
+    const righe = tutte.filter((x) => !dove || x.origine === dove).sort(cmp);
     const statoTesto = (x) => x.stato === "inviata" ? (x.origine === "claude" ? "⏳ inviata a Claude" : Date.now() - new Date(x.creata_il) < 5 * 6e4 ? "⏳ in corso" : "⚠️ interrotta (pagina chiusa?)")
       : x.stato === "errore" ? "❌ errore" : `✅ ${x.trovati ?? "?"} trovati, ${x.nuovi ?? "?"} nuovi`;
     box.innerHTML = `<h2 class="sez" style="margin-top:0">🕘 Storico ricerche</h2>
       ${error ? `<div class="err">${esc(error.message)}</div>` : ""}
+      <div class="filtri" style="margin:6px 0">
+        <label>Ordina <select id="storicoOrdine">${Object.entries(ORDINI).map(([k, v]) => `<option value="${k}" ${k === ord ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+        ${[["", "Tutte"], ["claude", "🤖 Claude"], ["ebay", "🛒 eBay"]].map(([k, v]) => `<button class="b ${dove === k ? "p" : ""}" data-storico-dove="${k}">${v} (${k ? tutte.filter((x) => x.origine === k).length : tutte.length})</button>`).join("")}
+      </div>
       ${!righe.length ? `<p class="meta">Ancora nessuna ricerca. Compaiono qui quelle fatte con "Chiedi a Claude" e "Cerca su eBay ora".</p>` : `
       <div style="overflow-x:auto"><table><thead><tr><th>Quando</th><th>Dove</th><th>Componenti</th><th>Esito</th><th></th></tr></thead><tbody>
       ${righe.map((x) => `<tr>
@@ -1378,6 +1391,8 @@ function mostraCerca() {
         <td style="white-space:nowrap"><button class="b" data-ripeti="${x.id}">↻ Ripeti</button> <button class="b" data-elimina-storico="${x.id}" title="Elimina">🗑</button></td>
       </tr>`).join("")}
       </tbody></table></div>`}`;
+    $("#storicoOrdine").onchange = (e) => { localStorage.setItem("storicoOrdine", e.target.value); disegnaStorico(); };
+    box.querySelectorAll("[data-storico-dove]").forEach((b) => b.onclick = () => { localStorage.setItem("storicoDove", b.dataset.storicoDove); disegnaStorico(); });
     box.querySelectorAll("[data-ripeti]").forEach((b) => b.onclick = () => {
       const x = righe.find((y) => y.id === Number(b.dataset.ripeti));
       const base = { parole: "", escludi: "", min: "", max: "", zona: "legnago40", ordine: "priceasc", consegna: "tutti", note: "" };
@@ -1414,60 +1429,75 @@ function mostraCerca() {
   disegnaConsigli();
 }
 
-// ------------------------------------------------------------ cosa cercare (ricerca semi manuale)
-let consigliChiuso = false; // "Cosa cercare" richiuso
-let metteInLista = null; // impostata da mostraCerca: sostituisce la lista della richiesta con questi componenti
-// Per ogni componente: quando l'hai cercato l'ultima volta qui (storico) e se serve per le tue build.
-// Priorità: prima i pezzi "da cercare" nelle build predefinite (100 punti per build), poi chi non è mai stato
-// cercato (60) o è stato cercato da più tempo (2 punti al giorno, fino a 30 giorni). I componenti in pausa 🚫 vanno in fondo.
+// ------------------------------------------------------------ nuovi annunci su Subito (ricerca semi manuale)
+// Al posto di "Cosa cercare" (richiesta di Francesco, 24/12): per ogni componente quanti nuovi annunci ha segnalato
+// Subito con le email delle ricerche salvate da una data di partenza (di base l'ultima ricerca di mercato del componente).
+// Le email dicono solo il nome della ricerca salvata e il numero: il collegamento al componente è ricerca_id se il server
+// l'ha riconosciuto, altrimenti per parole (es. "ram ddr4" vale per tutte le RAM DDR4).
+let consigliChiuso = false; // riquadro richiuso
+let subitoDal = localStorage.getItem("subitoDal") || "mercato"; // mercato | semi | 7
+let metteInLista = null; // impostata da mostraCerca: aggiunge alla lista della richiesta questi componenti
+const compatto = (x) => String(x ?? "").toLowerCase().replace(/[\s.\-_()|,]/g, "");
+function componentiDiRicercaSubito(nome) {
+  // parole generiche che i nomi dei componenti spesso non hanno ("ram ddr4" = tutte le DDR4)
+  const generiche = new Set(["ram", "memoria", "memorie", "scheda", "madre", "video", "grafica", "m2", "nvme"]);
+  const parole = String(nome).toLowerCase().split(/\s+/).map(compatto).filter((w) => w && !generiche.has(w));
+  if (!parole.length) return [];
+  return ricerche.filter((r) => { const t = compatto(r.nome) + compatto(r.query); return parole.every((w) => t.includes(w)); });
+}
 async function disegnaConsigli() {
   const box = $("#csConsigli");
   if (!box) return;
-  const { data, error } = await db.from("storico_ricerche").select("creata_il, voci").order("creata_il", { ascending: false }).limit(500);
-  const ultima = {}, volte = {};
-  for (const x of data ?? []) for (const v of x.voci ?? []) {
-    if (v.ricerca_id == null) continue;
-    volte[v.ricerca_id] = (volte[v.ricerca_id] ?? 0) + 1;
-    if (!ultima[v.ricerca_id]) ultima[v.ricerca_id] = x.creata_il;
+  const [{ data: avvisi, error }, { data: mercato }, { data: storico }] = await Promise.all([
+    db.from("annunci").select("titolo, ricerca_id, trovato_il").eq("tipo", AVVISO).order("trovato_il", { ascending: true }).limit(5000),
+    db.from("analisi_prezzi").select("ricerca_id, creata_il").order("creata_il", { ascending: false }).limit(2000),
+    db.from("storico_ricerche").select("creata_il, voci").order("creata_il", { ascending: false }).limit(500),
+  ]);
+  const ultimoMercato = {}, ultimaSemi = {};
+  for (const a of mercato ?? []) ultimoMercato[a.ricerca_id] ??= a.creata_il;
+  for (const x of storico ?? []) for (const v of x.voci ?? []) if (v.ricerca_id != null) ultimaSemi[v.ricerca_id] ??= x.creata_il;
+  const sette = new Date(Date.now() - 7 * 864e5).toISOString();
+  const partenza = (id) => subitoDal === "7" ? sette : subitoDal === "semi" ? ultimaSemi[id] : ultimoMercato[id];
+  // email → [{ nome ricerca Subito, numero, quando, componenti }]
+  const email = [], nonCollegate = new Set();
+  for (const a of avvisi ?? []) {
+    const m = /^(\d+)\s+nuov[oi] annunc[io].*?"(.+)"/i.exec(a.titolo ?? "");
+    if (!m) continue;
+    const comp = a.ricerca_id ? ricerche.filter((r) => r.id === a.ricerca_id) : componentiDiRicercaSubito(m[2]);
+    if (!comp.length) nonCollegate.add(m[2].toLowerCase());
+    email.push({ nome: m[2].toLowerCase(), n: Number(m[1]), quando: a.trovato_il, ids: comp.map((r) => r.id) });
   }
-  // pezzi "da cercare" nelle build predefinite (calcolate dal builder)
-  const serveIn = {};
-  for (const b of B.sezioni?.mie ?? []) for (const o of Object.values(b.pezzi ?? {}))
-    if (o?.tipo === "da_cercare") serveIn[o.modello.id] = (serveIn[o.modello.id] ?? 0) + 1;
   const righe = ricerche.map((r) => {
-    const giorni = ultima[r.id] ? Math.floor((Date.now() - new Date(ultima[r.id])) / 864e5) : null;
-    const build = r.modello_id ? serveIn[r.modello_id] ?? 0 : 0;
-    const pausa = r.mercato_attivo === false;
-    const punti = pausa ? -1 : build * 100 + (giorni == null ? 60 : Math.min(giorni, 30) * 2);
-    const motivi = [build ? `serve in ${build} build` : "", giorni == null ? "mai cercato" : giorni === 0 ? "cercato oggi" : `cercato ${giorni} ${giorni === 1 ? "giorno" : "giorni"} fa`].filter(Boolean);
-    return { r, giorni, build, pausa, punti, motivi };
+    const mie = email.filter((e) => e.ids.includes(r.id));
+    const dal = partenza(r.id);
+    const dopo = mie.filter((e) => !dal || e.quando > dal);
+    return { r, ricercheSubito: [...new Set(mie.map((e) => e.nome))], dal, nuovi: dopo.reduce((t, e) => t + e.n, 0),
+      pieno: dopo.some((e) => e.n >= 10), ultima: mie.at(-1)?.quando, pausa: r.mercato_attivo === false };
   });
-  const consigliati = righe.filter((x) => !x.pausa && (x.build || x.giorni == null || x.giorni >= 7)).sort((a, b) => b.punti - a.punti).slice(0, CONSIGLI_ALLA_VOLTA);
-  const colore = (g) => g == null || g > 21 ? "var(--ko)" : g >= 7 ? "var(--warn)" : "var(--ok)";
-  const barra = (g) => `<div style="background:var(--bd);border-radius:4px;height:8px;width:120px" title="${g == null ? "mai cercato" : g + " giorni fa"}">
-    <div style="height:8px;border-radius:4px;background:${colore(g)};width:${g == null ? 100 : Math.max(6, Math.min(g, 30) / 30 * 100)}%"></div></div>`;
-  box.innerHTML = `<details id="csConsigliBox" ${consigliChiuso ? "" : "open"}><summary><h2 class="sez" style="margin-top:0;display:inline">📊 Cosa cercare</h2></summary>
+  const ultimaEmail = email.at(-1)?.quando;
+  const nomeDal = { mercato: "l'ultima ricerca di mercato", semi: "l'ultima ricerca semi manuale", "7": "7 giorni fa" }[subitoDal];
+  const max = Math.max(1, ...righe.map((x) => x.nuovi));
+  box.innerHTML = `<details id="csConsigliBox" ${consigliChiuso ? "" : "open"}><summary><h2 class="sez" style="margin-top:0;display:inline">📬 Nuovi annunci su Subito per componente</h2></summary>
     ${error ? `<div class="err">${esc(error.message)}</div>` : ""}
-    <p class="meta">Ogni volta ti consiglia 3 componenti (il pulsante li aggiunge alla lista della richiesta): prima i pezzi che mancano alle tue build predefinite, poi quelli mai cercati qui o cercati da più tempo. I componenti in pausa 🚫 non vengono consigliati; quelli cercati negli ultimi 7 giorni solo se servono a una build.</p>
-    ${consigliati.length ? `<div style="display:flex;flex-direction:column;gap:6px;margin:8px 0">${consigliati.map((x, i) => `
-      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-        <b style="min-width:20px">${i + 1}.</b> <span style="min-width:180px">${esc(x.r.nome)}</span>
-        <span class="meta" style="flex:1;min-width:160px">${esc(x.motivi.join(" · "))}</span>
-        <button class="b" data-prepara="${x.r.id}">Prepara solo questo</button>
-      </div>`).join("")}</div>
-      <button class="b p" id="csConsigliTutti">➕ Metti questi ${consigliati.length} nella richiesta</button>` : `<p class="pos">Niente di urgente: hai cercato tutto negli ultimi 7 giorni.</p>`}
-    <details style="margin-top:6px"><summary class="meta">Tutti i componenti (${righe.length}) · ultima ricerca semi manuale</summary>
-      <div style="overflow-x:auto"><table><thead><tr><th>Componente</th><th>Ultima ricerca</th><th></th><th>Volte</th><th>Build</th><th></th></tr></thead><tbody>
-      ${perGruppo(righe.map((x) => x.r)).map(([g, lista]) => `<tr><td colspan="6" class="meta"><b>${esc(g)}</b></td></tr>` + lista.map((r) => {
-        const x = righe.find((y) => y.r === r);
-        return `<tr style="${x.pausa ? "opacity:.5" : ""}"><td>${esc(r.nome)}${x.pausa ? " 🚫" : ""}</td>
-          <td>${x.giorni == null ? "mai" : quando(ultima[r.id])}</td><td>${barra(x.giorni)}</td><td>${volte[r.id] ?? 0}</td>
-          <td>${x.build || ""}</td><td><button class="b" data-prepara="${r.id}">Prepara</button></td></tr>`;
-      }).join("")).join("")}
-      </tbody></table></div>
-    </details></details>`;
+    <p class="meta">Dalle email delle tue ricerche salvate su Subito: quanti annunci nuovi ha segnalato per ogni componente da ${nomeDal}. Le email dicono solo il numero, non quali annunci, e arrivano al massimo a 10 per email: "10+" vuol dire che potrebbero essere di più. Una ricerca salvata generica (es. "ram ddr4") vale per tutti i componenti che la contengono. ${ultimaEmail ? `Ultima email ricevuta: ${quando(ultimaEmail)}.` : "Nessuna email ricevuta finora."}</p>
+    <div class="filtri" style="margin:6px 0"><span class="meta">Conta da:</span>
+      ${[["mercato", "ultima ricerca di mercato"], ["semi", "ultima ricerca semi manuale"], ["7", "ultimi 7 giorni"]].map(([k, t]) => `<button class="b ${subitoDal === k ? "p" : ""}" data-subito-dal="${k}">${t}</button>`).join("")}</div>
+    <div style="overflow-x:auto"><table><thead><tr><th>Componente</th><th>Ricerca salvata su Subito</th><th>Da</th><th style="text-align:right">Nuovi annunci</th><th></th><th></th></tr></thead><tbody>
+    ${perGruppo(ricerche).map(([g, l]) => `<tr><td colspan="6" class="meta"><b>${esc(g)}</b></td></tr>` + l.map((r) => {
+      const x = righe.find((y) => y.r === r);
+      const senza = !x.ricercheSubito.length;
+      return `<tr style="${x.pausa ? "opacity:.5" : ""}"><td>${esc(r.nome)}${x.pausa ? " 🚫" : ""}</td>
+        <td>${senza ? `<span class="meta">nessuna ricerca salvata (nessun dato)</span>` : esc(x.ricercheSubito.join(", "))}</td>
+        <td class="meta">${senza ? "" : x.dal ? quando(x.dal) : subitoDal === "semi" ? "mai cercato: dal primo avviso" : "mai fatta: dal primo avviso"}</td>
+        <td style="text-align:right">${senza ? "–" : `<b class="${x.nuovi ? "pos" : ""}">${x.nuovi}${x.pieno ? "+" : ""}</b>`}</td>
+        <td>${senza ? "" : `<div style="background:var(--bd);border-radius:4px;height:8px;width:100px"><div style="height:8px;border-radius:4px;background:var(--ok);width:${x.nuovi / max * 100}%"></div></div>`}</td>
+        <td><button class="b" data-prepara="${r.id}">Prepara</button></td></tr>`;
+    }).join("")).join("")}
+    </tbody></table></div>
+    ${nonCollegate.size ? `<p class="meta">Ricerche salvate su Subito che non corrispondono a nessun componente: ${esc([...nonCollegate].join(", "))}.</p>` : ""}
+    </details>`;
   $("#csConsigliBox").ontoggle = (e) => (consigliChiuso = !e.target.open);
-  if ($("#csConsigliTutti")) $("#csConsigliTutti").onclick = () => metteInLista?.(consigliati.map((x) => x.r));
+  box.querySelectorAll("[data-subito-dal]").forEach((b) => b.onclick = () => { subitoDal = b.dataset.subitoDal; localStorage.setItem("subitoDal", subitoDal); disegnaConsigli(); });
   box.querySelectorAll("[data-prepara]").forEach((b) => b.onclick = () => {
     const sel = $("#csRicerca");
     sel.value = b.dataset.prepara;
