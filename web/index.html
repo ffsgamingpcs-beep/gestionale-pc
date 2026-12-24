@@ -268,6 +268,36 @@ async function caricaTutto() {
 }
 
 // ------------------------------------------------------------ offerte
+// Zona dell'annuncio (richiesta di Francesco, 24/12, per decidere sul ritiro a mano): dalla sigla della provincia
+// in "Comune (XX)" o dal nome di un capoluogo. Nord / Centro / Sud (Sicilia e Sardegna con il Sud); niente box per l'estero o senza luogo.
+const AREE_PROVINCE = {
+  N: "AL AO AT BG BI BL BO BS BZ CN CO CR FC FE GE GO IM LC LO MB MI MN MO NO PC PD PN PR PV RA RE RN RO SO SP SV TN TO TS TV UD VA VB VC VE VI VR",
+  C: "AN AP AR FI FM FR GR LI LT LU MC MS PG PI PO PT PU RI RM SI TR VT",
+  S: "AG AQ AV BA BN BR BT CA CB CE CH CL CS CT CZ EN FG IS KR LE ME MT NA NU OR PA PE PZ RC RG SA SR SS SU TA TE TP VV",
+};
+const AREA_DI_SIGLA = Object.fromEntries(Object.entries(AREE_PROVINCE).flatMap(([a, l]) => l.split(" ").map((s) => [s, a])));
+const CAPOLUOGHI = { torino: "TO", vercelli: "VC", novara: "NO", cuneo: "CN", asti: "AT", alessandria: "AL", biella: "BI", aosta: "AO", varese: "VA", como: "CO", sondrio: "SO",
+  milano: "MI", bergamo: "BG", brescia: "BS", pavia: "PV", cremona: "CR", mantova: "MN", lecco: "LC", lodi: "LO", monza: "MB", bolzano: "BZ", trento: "TN", verona: "VR",
+  vicenza: "VI", belluno: "BL", treviso: "TV", venezia: "VE", padova: "PD", rovigo: "RO", udine: "UD", gorizia: "GO", trieste: "TS", pordenone: "PN", imperia: "IM",
+  savona: "SV", genova: "GE", "la spezia": "SP", piacenza: "PC", parma: "PR", "reggio emilia": "RE", "reggio nell'emilia": "RE", modena: "MO", bologna: "BO", ferrara: "FE",
+  ravenna: "RA", "forlì": "FC", forli: "FC", cesena: "FC", rimini: "RN", massa: "MS", carrara: "MS", lucca: "LU", pistoia: "PT", firenze: "FI", livorno: "LI", pisa: "PI",
+  arezzo: "AR", siena: "SI", grosseto: "GR", prato: "PO", perugia: "PG", terni: "TR", pesaro: "PU", urbino: "PU", ancona: "AN", macerata: "MC", "ascoli piceno": "AP",
+  fermo: "FM", viterbo: "VT", rieti: "RI", roma: "RM", latina: "LT", frosinone: "FR", "l'aquila": "AQ", teramo: "TE", pescara: "PE", chieti: "CH", campobasso: "CB",
+  isernia: "IS", caserta: "CE", benevento: "BN", napoli: "NA", avellino: "AV", salerno: "SA", foggia: "FG", bari: "BA", taranto: "TA", brindisi: "BR", lecce: "LE",
+  barletta: "BT", andria: "BT", trani: "BT", potenza: "PZ", matera: "MT", cosenza: "CS", catanzaro: "CZ", "reggio calabria": "RC", crotone: "KR", "vibo valentia": "VV",
+  trapani: "TP", palermo: "PA", messina: "ME", agrigento: "AG", caltanissetta: "CL", enna: "EN", catania: "CT", ragusa: "RG", siracusa: "SR", sassari: "SS", nuoro: "NU",
+  cagliari: "CA", oristano: "OR" };
+function areaAnnuncio(luogo) {
+  const t = String(luogo ?? "").trim();
+  if (!t) return null;
+  const sigla = /\(([A-Z]{2})\)\s*$/.exec(t)?.[1] ?? CAPOLUOGHI[t.split(",")[0].trim().toLowerCase()];
+  return AREA_DI_SIGLA[sigla] ?? null;
+}
+const BOX_AREA = { N: ["Nord", "var(--ok)"], C: ["Centro", "var(--mut)"], S: ["Sud", "var(--ko)"] };
+const boxArea = (a) => {
+  const z = BOX_AREA[areaAnnuncio(a.luogo)];
+  return z ? `<span class="chip" style="margin-left:auto;align-self:center;background:${z[1]};border-color:${z[1]};color:#fff;font-weight:700">${z[0]}</span>` : "";
+};
 async function mostraOfferte() {
   // Solo prodotti veri: le segnalazioni delle email di Subito vanno nel conteggio giornaliero qui sotto
   let q = db.from("annunci").select("*").or(`tipo.is.null,tipo.neq.${AVVISO}`).order("trovato_il", { ascending: false }).limit(1000);
@@ -407,6 +437,7 @@ async function mostraOfferte() {
           ${a.stato !== "comprato" ? `<button class="b p" data-az="comprato">✅ L'ho comprato</button>` : ""}
           ${a.stato !== "scartato" ? `<button class="b" data-az="scartato">✕ Scarta</button>` : ""}
           ${a.stato !== "nuovo" ? `<button class="b" data-az="nuovo">↺ Rimetti da valutare</button>` : ""}
+          ${boxArea(a)}
         </div>
       </div>`).join("")}`;
   el.querySelectorAll("[data-stato-filtro]").forEach((b) => b.onclick = () => { filtroStato = b.dataset.statoFiltro; mostraOfferte(); });
