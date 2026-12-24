@@ -42,7 +42,11 @@ export interface Annuncio {
 export function escluso(titolo: string, r: Ricerca, imp: Impostazioni): boolean {
   const norm = (t: string) => " " + t.toLowerCase().replace(/[^a-z0-9.à-ù]+/g, " ").trim() + " ";
   const t = norm(titolo);
-  return [...(imp.parole_escluse_globali ?? []), ...(r.escludi ?? [])].map(norm).some((w) => w.trim() !== "" && t.includes(w));
+  // una parola esclusa globale che fa parte della ricerca non vale per quella ricerca
+  // (es. "alimentatore" scarta gli accessori delle schede video ma non la ricerca "alimentatore 600w")
+  const q = norm(r.query ?? "");
+  const globali = (imp.parole_escluse_globali ?? []).map(norm).filter((w) => !q.includes(w));
+  return [...globali, ...(r.escludi ?? []).map(norm)].some((w) => w.trim() !== "" && t.includes(w));
 }
 
 /** Frazione del riferimento sotto cui si scarta (ricerche.scarta_sotto_pct, default 40%). */

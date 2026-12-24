@@ -244,7 +244,15 @@ Deno.serve(async (req) => {
   const errori: string[] = [];
   // eBay concede circa 5000 chiamate al giorno: le aste si cercano e si rileggono tutte una volta l'ora
   // (o quando lo chiedi con ?aste=1), quelle che finiscono entro un'ora a ogni giro
-  const giroAste = new Date().getUTCMinutes() < 10 || new URL(req.url).searchParams.get("aste") === "1";
+  // Limite eBay 5000 chiamate/giorno (Browse): con 38 ricerche (24/12) non si può cercare tutto ogni 10 minuti.
+  // Ogni giro cerca metà delle ricerche (id pari / dispari, a turno): ogni componente ogni 20 minuti.
+  // Giro aste (ricerca aste, rilettura di tutte le aste aperte, bundle) ogni 2 ore; le aste che scadono entro 1 ora
+  // si rileggono comunque a ogni giro. ?aste=1 forza il giro aste, ?tutte=1 cerca tutte le ricerche.
+  const ora = new Date();
+  const parametri = new URL(req.url).searchParams;
+  const giroAste = (ora.getUTCMinutes() < 10 && ora.getUTCHours() % 2 === 0) || parametri.get("aste") === "1";
+  const turno = Math.floor(ora.getUTCMinutes() / 10) % 2;
+  const daCercare = parametri.get("tutte") === "1" ? (ricerche as Ricerca[]) : (ricerche as Ricerca[]).filter((r) => r.id % 2 === turno);
   const includiAste = (imp as Impostazioni).includi_aste;
   const giri = includiAste && giroAste ? [false, true] : [false];
   // con le aste spente si aggiornano comunque quelle salvate da Francesco
@@ -275,7 +283,7 @@ Deno.serve(async (req) => {
 
   // il venditore serve solo qui, per i duplicati: non si salva
   const candidati: Candidato[] = [];
-  for (const r of ricerche as Ricerca[]) for (const aste of giri) {
+  for (const r of daCercare) for (const aste of giri) {
     try {
       for (const grezzo of await cercaEbay(token, r, aste, limiteTrattare(r))) {
         // eBay cerca in modo largo (es. "3080" in un giocattolo): il titolo deve contenere tutte le parole della ricerca

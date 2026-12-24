@@ -44,7 +44,9 @@ async function prezziInVendita(
 ): Promise<Campione> {
   const rif = Number(r.prezzo_rif);
   // per le RAM da portatile "notebook" e "laptop" sono normali nel titolo
-  const extra = /sodimm/i.test(r.query) ? PAROLE_PC.filter((p) => !["notebook", "laptop", "portatile"].includes(p)) : PAROLE_PC;
+  // case e alimentatori hanno quasi sempre "pc", "tower", "desktop" o "fisso" nel titolo: per loro niente esclusioni da PC
+  const extra = /\b(case|cabinet|alimentatore|alimentatori|psu)\b/i.test(r.query) ? []
+    : /sodimm/i.test(r.query) ? PAROLE_PC.filter((p) => !["notebook", "laptop", "portatile"].includes(p)) : PAROLE_PC;
   const conPc = { ...r, escludi: [...(r.escludi ?? []), ...extra] };
   const filtri = [
     `price:[${Math.floor(rif * 0.4)}..${Math.ceil(rif * 2)}]`, "priceCurrency:EUR", "conditions:{USED}",
