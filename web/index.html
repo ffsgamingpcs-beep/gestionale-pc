@@ -1759,6 +1759,7 @@ async function mostraRicerche() {
       <div class="filtri">
         <button class="b p" id="pushIscrivi">🔔 Attiva notifiche su questo dispositivo</button>
         <button class="b" id="pushProva">Invia notifica di prova</button>
+        <button class="b" id="pushProvaSuper">🔥 Prova super notifica</button>
         <span class="meta" id="pushEsito"></span>
       </div>
       <div class="filtri">
@@ -1875,13 +1876,15 @@ async function mostraRicerche() {
     b.disabled = false;
     pulsantePush();
   };
-  $("#pushProva").onclick = async (e) => {
+  const prova = async (e, superNotifica) => {
     e.target.disabled = true;
-    const { data, error } = await db.functions.invoke("invia-notifiche", { method: "POST", body: { prova: true } });
+    const { data, error } = await db.functions.invoke("invia-notifiche", { method: "POST", body: { prova: true, ...(superNotifica ? { super: true } : {}) } });
     $("#pushEsito").textContent = error ? "Errore: " + error.message
       : data?.dispositivi ? `Prova inviata a ${data.inviate ?? 0} di ${data.dispositivi} dispositivi.` : "Nessun dispositivo iscritto: premi prima \"Attiva notifiche su questo dispositivo\".";
     e.target.disabled = false;
   };
+  $("#pushProva").onclick = (e) => prova(e, false);
+  $("#pushProvaSuper").onclick = (e) => prova(e, true);
   $("#impNotifiche").onchange = async (e) => {
     const { error } = await db.from("impostazioni").update({ notifiche_app_attive: e.target.checked }).eq("id", 1);
     if (error) alert("Errore: " + error.message);
