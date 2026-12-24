@@ -113,7 +113,6 @@
       <button data-tab="ricerche">Ricerche</button>
     </nav>
     <span class="spazio"></span>
-    <button class="b" id="btnNotifiche" hidden>🔔 Attiva notifiche</button>
     <button class="b" id="btnEsci">Esci</button>
   </header>
   <main>
@@ -1725,7 +1724,6 @@ async function mostraRicerche() {
       <b>📱 Notifiche push sul telefono</b>
       <p class="meta" style="margin:4px 0">Ogni 5 minuti, se ci sono nuove offerte "Compralo subito" o bundle con risparmio sicuro, arriva una notifica anche a gestionale chiuso. Attivala su ogni dispositivo che vuoi (sul telefono apri il gestionale con Chrome). Di notte usa il "non disturbare" del telefono.</p>
       <div class="filtri">
-        <label><input type="checkbox" id="pushAttive" ${impostazioni.push_attive !== false ? "checked" : ""}> Notifiche push attive</label>
         <button class="b p" id="pushIscrivi">🔔 Attiva notifiche su questo dispositivo</button>
         <button class="b" id="pushProva">Invia notifica di prova</button>
         <span class="meta" id="pushEsito"></span>
@@ -1789,11 +1787,6 @@ async function mostraRicerche() {
     if (error) alert("Errore: " + error.message);
     ricarica();
   };
-  $("#pushAttive").onchange = async (e) => {
-    const { error } = await db.from("impostazioni").update({ push_attive: e.target.checked }).eq("id", 1);
-    if (error) { e.target.checked = !e.target.checked; return alert("Errore: " + error.message); }
-    impostazioni.push_attive = e.target.checked;
-  };
   const salvaPushImp = async (campo, valore) => {
     const { error } = await db.from("impostazioni").update({ [campo]: valore }).eq("id", 1);
     if (error) { alert("Errore: " + error.message); return mostraRicerche(); }
@@ -1819,13 +1812,30 @@ async function mostraRicerche() {
   };
   document.querySelectorAll("#tab-ricerche [data-push-ric]").forEach((c) => c.onchange = () => salvaPushRic([Number(c.dataset.pushRic)], c.checked));
   document.querySelectorAll("#tab-ricerche [data-push-tutti]").forEach((b) => b.onclick = () => salvaPushRic(ricerche.map((r) => r.id), b.dataset.pushTutti === "1"));
+  // Un solo pulsante: attiva o disattiva le notifiche push di QUESTO dispositivo
+  const pulsantePush = async () => {
+    const b = $("#pushIscrivi");
+    if (!b) return;
+    const attivo = await pushAttivoQui();
+    b.dataset.attivo = attivo ? "1" : "";
+    b.textContent = attivo ? "🔕 Disattiva notifiche su questo dispositivo" : "🔔 Attiva notifiche su questo dispositivo";
+    b.className = attivo ? "b" : "b p";
+  };
+  pulsantePush();
   $("#pushIscrivi").onclick = async (e) => {
-    e.target.disabled = true;
-    let dove = "";
-    const passo = (t) => { dove = t; $("#pushEsito").textContent = "Attivazione in corso… passaggio " + t; };
-    try { $("#pushEsito").textContent = await iscriviPush(passo); }
-    catch (err) { $("#pushEsito").textContent = `❌ Non riuscito al passaggio ${dove}: ${err.message || err}`; }
-    e.target.disabled = false;
+    const b = e.target;
+    b.disabled = true;
+    if (b.dataset.attivo) {
+      try { await disiscriviPush(); $("#pushEsito").textContent = "🔕 Notifiche disattivate su questo dispositivo: non ne arriveranno più qui."; }
+      catch (err) { $("#pushEsito").textContent = "❌ Non riuscito: " + (err.message || err); }
+    } else {
+      let dove = "";
+      const passo = (t) => { dove = t; $("#pushEsito").textContent = "Attivazione in corso… passaggio " + t; };
+      try { $("#pushEsito").textContent = await iscriviPush(passo); }
+      catch (err) { $("#pushEsito").textContent = `❌ Non riuscito al passaggio ${dove}: ${err.message || err}`; }
+    }
+    b.disabled = false;
+    pulsantePush();
   };
   $("#pushProva").onclick = async (e) => {
     e.target.disabled = true;
@@ -1859,6 +1869,34 @@ async function attivoPronto(reg) {
   }));
   return reg;
 }
+// Questo dispositivo riceve le push se ha un'iscrizione nel browser salvata anche nel gestionale
+async function iscrizioneQui() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+async function pushAttivoQui() {
+  try {
+    const sub = await iscrizioneQui();
+    if (!sub || impostazioni.push_attive === false) return false;
+    const { data } = await db.from("push_iscrizioni").select("id").eq("endpoint", sub.endpoint).maybeSingle();
+    return !!data;
+  } catch { return false; }
+}
+// Disattiva: toglie l'iscrizione dal browser e dal gestionale; se non resta nessun dispositivo spegne anche l'invio
+async function disiscriviPush() {
+  const sub = await iscrizioneQui();
+  if (sub) {
+    const { error } = await db.from("push_iscrizioni").delete().eq("endpoint", sub.endpoint);
+    if (error) throw new Error(error.message);
+    await sub.unsubscribe().catch(() => {});
+  }
+  const { data: altri } = await db.from("push_iscrizioni").select("id");
+  if (!(altri ?? []).length) {
+    await db.from("impostazioni").update({ push_attive: false }).eq("id", 1);
+    impostazioni.push_attive = false;
+  }
+}
 async function iscriviPush(passo = () => {}) {
   passo("1/6 controllo del browser");
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) throw new Error("questo browser non supporta le notifiche push (sul telefono usa Chrome)");
@@ -1887,6 +1925,10 @@ async function iscriviPush(passo = () => {}) {
     user_id: user.id, endpoint: sub.endpoint, p256dh: keys.p256dh, auth: keys.auth, dispositivo: navigator.userAgent.slice(0, 120),
   }, { onConflict: "endpoint" }), "salvataggio");
   if (error) throw new Error("salvataggio: " + error.message);
+  if (impostazioni.push_attive === false) {
+    await db.from("impostazioni").update({ push_attive: true }).eq("id", 1);
+    impostazioni.push_attive = true;
+  }
   return "✅ Notifiche attive su questo dispositivo. Prova con \"Invia notifica di prova\".";
 }
 
@@ -1896,32 +1938,10 @@ function ascoltaNuoveOfferte() {
   if (canale) return;
   canale = db.channel("annunci-nuovi")
     .on("postgres_changes", { event: "INSERT", schema: "public", table: "annunci" }, (p) => {
-      const a = p.new;
-      if (notificheAccese()) {
-        const n = new Notification(a.totale == null ? `${FONTI[a.fonte] ?? a.fonte}: nuovo annuncio` : `${euro(a.totale)} · −${Math.round(a.sconto_pct)}%`, { body: a.titolo, tag: a.fonte + a.id_esterno });
-        n.onclick = () => window.open(a.url, "_blank");
-      }
+      // Le notifiche arrivano solo dalle push (con i tuoi filtri): qui si aggiorna soltanto la pagina
       mostraOfferte();
     }).subscribe();
 }
-// Il pulsante resta sempre: accende o spegne le notifiche del gestionale (la scelta resta salvata in questo browser)
-const notificheAccese = () => "Notification" in window && Notification.permission === "granted" && localStorage.getItem("notifiche") !== "off";
-function aggiornaPulsanteNotifiche() {
-  const b = $("#btnNotifiche");
-  if (!("Notification" in window)) return (b.hidden = true);
-  b.hidden = false;
-  b.textContent = notificheAccese() ? "🔕 Disattiva notifiche" : "🔔 Attiva notifiche";
-}
-$("#btnNotifiche").onclick = async () => {
-  if (notificheAccese()) localStorage.setItem("notifiche", "off");
-  else {
-    if (Notification.permission === "denied") return alert("Le notifiche sono bloccate dal browser: riattivale dal lucchetto accanto all'indirizzo, poi riprova.");
-    if (Notification.permission !== "granted") await Notification.requestPermission();
-    if (Notification.permission === "granted") localStorage.setItem("notifiche", "on");
-  }
-  aggiornaPulsanteNotifiche();
-};
-aggiornaPulsanteNotifiche();
 
 // App installabile (solo quando il gestionale è online, non da file locale)
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
