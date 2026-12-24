@@ -294,6 +294,8 @@ Deno.serve(async (req) => {
           continue;
         }
         const v = valuta(a, aste ? r : { ...r, prezzo_max: limiteTrattare(r) }, imp as Impostazioni);
+        // "Da trattare" (sopra il prezzo massimo) solo se accetta proposte: richiesta di Francesco 24/12
+        if (v && !aste && v.totale > Number(r.prezzo_max) && !proposte(it)) continue;
         if (v) candidati.push({ riga: { ...a, ...v, ricerca_id: r.id, accetta_proposte: proposte(it) }, venditore });
       }
     } catch (e) {

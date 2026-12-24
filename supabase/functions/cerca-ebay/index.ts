@@ -150,6 +150,8 @@ Deno.serve(async (req) => {
           continue;
         }
         const val = valuta(a, rr, impT);
+        // "Da trattare" (sopra il prezzo massimo) solo se accetta proposte: richiesta di Francesco 24/12
+        if (val && val.totale > Number(r.prezzo_max) && !proposte(it)) continue;
         if (val) candidati.push({ riga: { ...a, ...val, ricerca_id: ricercaId, accetta_proposte: proposte(it) }, venditore });
       }
       if (items.length < 200 || (pagina + 1) * 200 >= Number(dati.total ?? 0)) break;
