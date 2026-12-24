@@ -115,6 +115,8 @@
       <button data-tab="ricerche">Ricerche</button>
     </nav>
     <span class="spazio"></span>
+    <button class="b" id="btnPushQui" title="Attiva o disattiva le notifiche push su questo dispositivo">🔔 Notifiche…</button>
+    <button class="b" id="btnImpNotifiche" title="Impostazioni notifiche" aria-label="Impostazioni notifiche">⚙️</button>
     <button class="b" id="btnEsci">Esci</button>
   </header>
   <main>
@@ -124,6 +126,7 @@
     <section id="tab-cerca" hidden></section>
     <section id="tab-mercato" hidden></section>
     <section id="tab-ricerche" hidden></section>
+    <section id="tab-notifiche" hidden></section>
   </main>
 </div>
 
@@ -261,6 +264,7 @@ async function caricaTutto() {
   mostraCerca();
   await Promise.all([mostraOfferte(), mostraMagazzino(), mostraRicerche(), mostraMercato()]);
   ascoltaNuoveOfferte();
+  pulsantePushQui();
 }
 
 // ------------------------------------------------------------ offerte
@@ -1940,38 +1944,6 @@ async function mostraRicerche() {
       <label style="margin-left:auto"><input type="checkbox" id="impNotifiche" ${impostazioni.notifiche_app_attive ? "checked" : ""}> Notifiche Vinted / Facebook dal telefono</label>
     </div>
     <div class="card" id="subitoSalvate" style="margin-bottom:12px"><b>🔔 Ricerche salvate su Subito</b> <span class="meta">Caricamento…</span></div>
-    <div class="card" style="margin-bottom:12px">
-      <b>📱 Notifiche push sul telefono</b>
-      <p class="meta" style="margin:4px 0">Ogni 5 minuti, se ci sono nuove offerte "Compralo subito" o bundle con risparmio sicuro, arriva una notifica anche a gestionale chiuso. Attivala su ogni dispositivo che vuoi (sul telefono apri il gestionale con Chrome). Di notte usa il "non disturbare" del telefono.</p>
-      <div class="filtri">
-        <button class="b p" id="pushIscrivi">🔔 Attiva notifiche su questo dispositivo</button>
-        <button class="b" id="pushProva">Invia notifica di prova</button>
-        <button class="b" id="pushProvaSuper">🔥 Prova super notifica</button>
-        <span class="meta" id="pushEsito"></span>
-      </div>
-      <div class="filtri">
-        <span class="meta">Store:</span>
-        ${[["ebay", "eBay"], ["subito", "Subito"], ["facebook", "Facebook"], ["vinted", "Vinted"]].map(([k, n]) =>
-          `<label><input type="checkbox" data-push-fonte="${k}" ${(impostazioni.push_fonti ?? ["ebay", "subito", "facebook", "vinted"]).includes(k) ? "checked" : ""}> ${n}</label>`).join("")}
-      </div>
-      <div class="filtri">
-        <span class="meta">Tipi:</span>
-        ${[["offerta", "Compralo subito"], ["asta", "Aste"], ["bundle", "Bundle"], ["avviso", "Avvisi Subito senza prezzo"]].map(([k, n]) =>
-          `<label><input type="checkbox" data-push-tipo="${k}" ${(impostazioni.push_tipi ?? ["offerta", "bundle"]).includes(k) ? "checked" : ""}> ${n}</label>`).join("")}
-        <label><input type="checkbox" id="pushAsteSalvate" ${impostazioni.push_aste_salvate !== false ? "checked" : ""}> Aste salvate (⭐ Interessante) in scadenza</label>
-        <label>avvisami <input id="pushAnticipi" value="${(impostazioni.push_aste_anticipi ?? [60, 15]).join(", ")}" style="width:90px"> minuti prima</label><br>
-        <label><input type="checkbox" id="pushSuper" ${impostazioni.push_super_attiva !== false ? "checked" : ""}> 🔥 Super notifica</label>
-        <label>per offerte almeno al <input type="number" id="pushSuperSconto" min="10" max="95" value="${impostazioni.push_super_sconto_min ?? 50}" style="width:60px"> % sotto il riferimento</label>
-        <span class="meta" style="flex-basis:100%">La super notifica resta sullo schermo finché non la tocchi e vibra più a lungo. Il suono lo scegli sul telefono: Impostazioni › App › Chrome › Notifiche, alla voce del sito del gestionale.</span><br>
-        <label>Sconto minimo <input type="number" id="pushSconto" min="0" max="90" value="${impostazioni.push_sconto_min ?? 0}" style="width:60px"> % sul riferimento</label>
-      </div>
-      <details id="pushComponenti"><summary class="meta">Componenti per cui ricevere notifiche (${ricerchePush().filter((r) => r.push_attivo !== false).length} di ${ricerchePush().length}; quelli in pausa 🚫 nella ricerca di mercato sono esclusi)</summary>
-        <div class="azioni" style="margin:6px 0"><button class="b" data-push-tutti="1">Tutti</button><button class="b" data-push-tutti="0">Nessuno</button></div>
-        ${perGruppo(ricerchePush()).map(([g, l]) => `<div style="margin-top:6px">${casellaCategoria("push", g, l, (r) => r.push_attivo !== false)}</div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:2px 12px">
-          ${l.map((r) => `<label><input type="checkbox" data-push-ric="${r.id}" ${r.push_attivo !== false ? "checked" : ""}> ${esc(r.nome)}</label>`).join("")}</div>`).join("")}
-      </details>
-    </div>
     <p class="meta">Avvisa solo per offerte sotto il prezzo massimo, spedizione inclusa. In <b>Auto</b> riferimento e massimo sono legati: se cambi uno, l'altro si aggiorna (massimo = riferimento meno ${pct}%). In <b>Manuale</b> i due prezzi sono indipendenti.</p>
     <table>
       <tr><th>Componente</th><th>Parole cercate</th><th>Riferimento €</th><th>Modalità</th><th>Prezzo max €</th><th title="Gli annunci a prezzo fisso sotto questa % del riferimento vengono scartati (aste escluse)">Scarta sotto %</th></tr>
@@ -2030,14 +2002,58 @@ async function mostraRicerche() {
     if (error) alert("Errore: " + error.message);
     ricarica();
   };
+  disegnaSubitoSalvate();
+  $("#impNotifiche").onchange = async (e) => {
+    const { error } = await db.from("impostazioni").update({ notifiche_app_attive: e.target.checked }).eq("id", 1);
+    if (error) alert("Errore: " + error.message);
+    ricarica();
+  };
+}
+
+
+// ------------------------------------------------------------ impostazioni notifiche (pulsante in alto)
+async function mostraNotifiche() {
+  $("#tab-notifiche").innerHTML = `<h2 class="sez" style="margin-top:0">⚙️ Impostazioni notifiche</h2>
+    <div class="card" style="margin-bottom:12px">
+      <b>📱 Notifiche push sul telefono</b>
+      <p class="meta" style="margin:4px 0">Ogni 5 minuti, se ci sono nuove offerte "Compralo subito" o bundle con risparmio sicuro, arriva una notifica anche a gestionale chiuso. Attivala su ogni dispositivo che vuoi con il pulsante 🔔 in alto, accanto alla rotella ⚙️ (sul telefono apri il gestionale con Chrome). Di notte usa il "non disturbare" del telefono.</p>
+      <div class="filtri">
+        <button class="b" id="pushProva">Invia notifica di prova</button>
+        <button class="b" id="pushProvaSuper">🔥 Prova super notifica</button>
+        <span class="meta" id="pushEsito"></span>
+      </div>
+      <div class="filtri">
+        <span class="meta">Store:</span>
+        ${[["ebay", "eBay"], ["subito", "Subito"], ["facebook", "Facebook"], ["vinted", "Vinted"]].map(([k, n]) =>
+          `<label><input type="checkbox" data-push-fonte="${k}" ${(impostazioni.push_fonti ?? ["ebay", "subito", "facebook", "vinted"]).includes(k) ? "checked" : ""}> ${n}</label>`).join("")}
+      </div>
+      <div class="filtri">
+        <span class="meta">Tipi:</span>
+        ${[["offerta", "Compralo subito"], ["asta", "Aste"], ["bundle", "Bundle"], ["avviso", "Avvisi Subito senza prezzo"]].map(([k, n]) =>
+          `<label><input type="checkbox" data-push-tipo="${k}" ${(impostazioni.push_tipi ?? ["offerta", "bundle"]).includes(k) ? "checked" : ""}> ${n}</label>`).join("")}
+        <label><input type="checkbox" id="pushAsteSalvate" ${impostazioni.push_aste_salvate !== false ? "checked" : ""}> Aste salvate (⭐ Interessante) in scadenza</label>
+        <label>avvisami <input id="pushAnticipi" value="${(impostazioni.push_aste_anticipi ?? [60, 15]).join(", ")}" style="width:90px"> minuti prima</label><br>
+        <label><input type="checkbox" id="pushSuper" ${impostazioni.push_super_attiva !== false ? "checked" : ""}> 🔥 Super notifica</label>
+        <label>per offerte almeno al <input type="number" id="pushSuperSconto" min="10" max="95" value="${impostazioni.push_super_sconto_min ?? 50}" style="width:60px"> % sotto il riferimento</label>
+        <span class="meta" style="flex-basis:100%">La super notifica resta sullo schermo finché non la tocchi e vibra più a lungo. Il suono lo scegli sul telefono: Impostazioni › App › Chrome › Notifiche, alla voce del sito del gestionale.</span><br>
+        <label>Sconto minimo <input type="number" id="pushSconto" min="0" max="90" value="${impostazioni.push_sconto_min ?? 0}" style="width:60px"> % sul riferimento</label>
+      </div>
+      <details id="pushComponenti"><summary class="meta">Componenti per cui ricevere notifiche (${ricerchePush().filter((r) => r.push_attivo !== false).length} di ${ricerchePush().length}; quelli in pausa 🚫 nella ricerca di mercato sono esclusi)</summary>
+        <div class="azioni" style="margin:6px 0"><button class="b" data-push-tutti="1">Tutti</button><button class="b" data-push-tutti="0">Nessuno</button></div>
+        ${perGruppo(ricerchePush()).map(([g, l]) => `<div style="margin-top:6px">${casellaCategoria("push", g, l, (r) => r.push_attivo !== false)}</div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:2px 12px">
+          ${l.map((r) => `<label><input type="checkbox" data-push-ric="${r.id}" ${r.push_attivo !== false ? "checked" : ""}> ${esc(r.nome)}</label>`).join("")}</div>`).join("")}
+      </details>
+    </div>
+`;
   const salvaPushImp = async (campo, valore) => {
     const { error } = await db.from("impostazioni").update({ [campo]: valore }).eq("id", 1);
-    if (error) { alert("Errore: " + error.message); return mostraRicerche(); }
+    if (error) { alert("Errore: " + error.message); return mostraNotifiche(); }
     impostazioni[campo] = valore;
   };
-  const scelti = (attr) => [...document.querySelectorAll(`#tab-ricerche [${attr}]:checked`)].map((c) => c.getAttribute(attr));
-  document.querySelectorAll("#tab-ricerche [data-push-fonte]").forEach((c) => c.onchange = () => salvaPushImp("push_fonti", scelti("data-push-fonte")));
-  document.querySelectorAll("#tab-ricerche [data-push-tipo]").forEach((c) => c.onchange = () => salvaPushImp("push_tipi", scelti("data-push-tipo")));
+  const scelti = (attr) => [...document.querySelectorAll(`#tab-notifiche [${attr}]:checked`)].map((c) => c.getAttribute(attr));
+  document.querySelectorAll("#tab-notifiche [data-push-fonte]").forEach((c) => c.onchange = () => salvaPushImp("push_fonti", scelti("data-push-fonte")));
+  document.querySelectorAll("#tab-notifiche [data-push-tipo]").forEach((c) => c.onchange = () => salvaPushImp("push_tipi", scelti("data-push-tipo")));
   $("#pushAsteSalvate").onchange = (e) => salvaPushImp("push_aste_salvate", e.target.checked);
   $("#pushAnticipi").onchange = (e) => {
     const v = [...new Set(e.target.value.split(/[,; ]+/).filter(Boolean).map(Number))].sort((a, b) => b - a);
@@ -2052,54 +2068,56 @@ async function mostraRicerche() {
     if (error) return alert("Errore: " + error.message);
     ricerche.filter((r) => ids.includes(r.id)).forEach((r) => (r.push_attivo = valore));
     const aperto = $("#pushComponenti").open;
-    await mostraRicerche();
+    await mostraNotifiche();
     $("#pushComponenti").open = aperto;
   };
-  document.querySelectorAll("#tab-ricerche [data-push-ric]").forEach((c) => c.onchange = () => salvaPushRic([Number(c.dataset.pushRic)], c.checked));
-  document.querySelectorAll('#tab-ricerche [data-cat="push"]').forEach((c) => c.onchange = () => salvaPushRic(idsCategoria(c), c.checked));
-  segnaParziali($("#tab-ricerche"));
-  disegnaSubitoSalvate();
-  document.querySelectorAll("#tab-ricerche [data-push-tutti]").forEach((b) => b.onclick = () => salvaPushRic(ricerchePush().map((r) => r.id), b.dataset.pushTutti === "1"));
-  // Un solo pulsante: attiva o disattiva le notifiche push di QUESTO dispositivo
-  const pulsantePush = async () => {
-    const b = $("#pushIscrivi");
-    if (!b) return;
-    const attivo = await pushAttivoQui();
-    b.dataset.attivo = attivo ? "1" : "";
-    b.textContent = attivo ? "🔕 Disattiva notifiche su questo dispositivo" : "🔔 Attiva notifiche su questo dispositivo";
-    b.className = attivo ? "b" : "b p";
-  };
-  pulsantePush();
-  $("#pushIscrivi").onclick = async (e) => {
-    const b = e.target;
-    b.disabled = true;
-    if (b.dataset.attivo) {
-      try { await disiscriviPush(); $("#pushEsito").textContent = "🔕 Notifiche disattivate su questo dispositivo: non ne arriveranno più qui."; }
-      catch (err) { $("#pushEsito").textContent = "❌ Non riuscito: " + (err.message || err); }
-    } else {
-      let dove = "";
-      const passo = (t) => { dove = t; $("#pushEsito").textContent = "Attivazione in corso… passaggio " + t; };
-      try { $("#pushEsito").textContent = await iscriviPush(passo); }
-      catch (err) { $("#pushEsito").textContent = `❌ Non riuscito al passaggio ${dove}: ${err.message || err}`; }
-    }
-    b.disabled = false;
-    pulsantePush();
-  };
+  document.querySelectorAll("#tab-notifiche [data-push-ric]").forEach((c) => c.onchange = () => salvaPushRic([Number(c.dataset.pushRic)], c.checked));
+  document.querySelectorAll('#tab-notifiche [data-cat="push"]').forEach((c) => c.onchange = () => salvaPushRic(idsCategoria(c), c.checked));
+  segnaParziali($("#tab-notifiche"));
+  document.querySelectorAll("#tab-notifiche [data-push-tutti]").forEach((b) => b.onclick = () => salvaPushRic(ricerchePush().map((r) => r.id), b.dataset.pushTutti === "1"));
   const prova = async (e, superNotifica) => {
     e.target.disabled = true;
     const { data, error } = await db.functions.invoke("invia-notifiche", { method: "POST", body: { prova: true, ...(superNotifica ? { super: true } : {}) } });
     $("#pushEsito").textContent = error ? "Errore: " + error.message
-      : data?.dispositivi ? `Prova inviata a ${data.inviate ?? 0} di ${data.dispositivi} dispositivi.` : "Nessun dispositivo iscritto: premi prima \"Attiva notifiche su questo dispositivo\".";
+      : data?.dispositivi ? `Prova inviata a ${data.inviate ?? 0} di ${data.dispositivi} dispositivi.` : "Nessun dispositivo iscritto: premi prima il pulsante 🔔 in alto.";
     e.target.disabled = false;
   };
   $("#pushProva").onclick = (e) => prova(e, false);
   $("#pushProvaSuper").onclick = (e) => prova(e, true);
-  $("#impNotifiche").onchange = async (e) => {
-    const { error } = await db.from("impostazioni").update({ notifiche_app_attive: e.target.checked }).eq("id", 1);
-    if (error) alert("Errore: " + error.message);
-    ricarica();
-  };
+  pulsantePushQui();
 }
+// Interruttore in alto: dice se QUESTO dispositivo riceve le notifiche e le attiva o disattiva
+async function pulsantePushQui() {
+  const b = $("#btnPushQui");
+  if (!b || b.disabled) return;
+  const attivo = await pushAttivoQui();
+  b.dataset.attivo = attivo ? "1" : "";
+  b.textContent = attivo ? "🔔 Notifiche attivate" : "🔕 Notifiche disattivate";
+  b.className = attivo ? "b p" : "b";
+}
+$("#btnPushQui").onclick = async () => {
+  const b = $("#btnPushQui");
+  const esito = (t) => { if ($("#pushEsito")) $("#pushEsito").textContent = t; };
+  b.disabled = true;
+  if (b.dataset.attivo) {
+    try { await disiscriviPush(); esito("🔕 Notifiche disattivate su questo dispositivo: non ne arriveranno più qui."); }
+    catch (err) { esito("❌ Non riuscito: " + (err.message || err)); alert("Disattivazione non riuscita: " + (err.message || err)); }
+  } else {
+    let dove = "";
+    const passo = (t) => { dove = t; b.textContent = "⏳ " + t; esito("Attivazione in corso… passaggio " + t); };
+    try { esito(await iscriviPush(passo)); }
+    catch (err) { const t = `Attivazione non riuscita al passaggio ${dove}: ${err.message || err}`; esito("❌ " + t); alert(t); }
+  }
+  b.disabled = false;
+  pulsantePushQui();
+};
+$("#btnImpNotifiche").onclick = () => {
+  document.querySelectorAll("nav button").forEach((x) => x.classList.remove("on"));
+  document.querySelectorAll("main section").forEach((x) => (x.hidden = x.id !== "tab-notifiche"));
+  $("#btnImpNotifiche").classList.add("p");
+  mostraNotifiche();
+};
+document.querySelectorAll("nav button").forEach((x) => x.addEventListener("click", () => $("#btnImpNotifiche").classList.remove("p")));
 
 // ------------------------------------------------------------ notifiche push (Web Push)
 // Componenti in pausa 🚫 nella ricerca di mercato: fuori dalla lista delle notifiche (e push_attivo spento)
