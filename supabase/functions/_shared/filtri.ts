@@ -40,7 +40,8 @@ export interface Annuncio {
 /** true se il titolo contiene una parola esclusa (globale o della ricerca).
  *  Parole intere, così "ti" scarta "3060 ti" ma non "titanium"; "so-dimm" vale come "so dimm". */
 export function escluso(titolo: string, r: Ricerca, imp: Impostazioni): boolean {
-  const norm = (t: string) => " " + t.toLowerCase().replace(/[^a-z0-9.à-ù]+/g, " ").trim() + " ";
+  // un punto vale come lettera solo prima di una cifra ("m.2", "4.0"): "SUPER...TRATTABILE" sono due parole
+  const norm = (t: string) => " " + t.toLowerCase().replace(/\.(?!\d)/g, " ").replace(/[^a-z0-9.à-ù]+/g, " ").trim() + " ";
   const t = norm(titolo);
   // una parola esclusa globale che fa parte della ricerca non vale per quella ricerca
   // (es. "alimentatore" scarta gli accessori delle schede video ma non la ricerca "alimentatore 600w")
@@ -160,7 +161,7 @@ export interface Pezzo { ricerca_id: number; nome: string; rif: number }
 export interface Bundle { pezzi: Pezzo[]; affidabile: boolean; rif_somma: number }
 
 const PC_COMPLETO = ["pc", "computer", "desktop", "tower", "workstation", "completo", "fisso", "notebook", "laptop", "portatile"];
-const normT = (t: string) => " " + t.toLowerCase().replace(/[^a-z0-9.à-ù]+/g, " ").trim() + " ";
+const normT = (t: string) => " " + t.toLowerCase().replace(/\.(?!\d)/g, " ").replace(/[^a-z0-9.à-ù]+/g, " ").trim() + " ";
 // più pezzi uguali: "lotto", "stock di", "2x RTX 3080", "3 schede video" (non "2x16GB", kit di RAM, né "Gen 4.0 x 4 SSD")
 const LOTTO = /\blott[oi]\b(?!\s+(?:di\s+)?1\b)|\bstock di\b|\b[2-9]\s?x\s?(rtx|gtx|rx|radeon|geforce|ryzen|intel|core|ssd|nvme|scheda|schede|processori)\b|\b[2-9]\s+(schede video|processori|cpu|gpu)\b/i;
 const PAROLE_BUNDLE = /\b(bundle|combo|pacchetto|kit aggiornamento|kit upgrade|upgrade kit)\b/i;

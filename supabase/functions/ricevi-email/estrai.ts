@@ -61,7 +61,8 @@ export function estraiCandidati(html: string, mittente: string): Candidato[] {
 
 /** Stessa sintassi delle ricerche eBay: parole tutte presenti, "(a, b)" = una delle due. */
 export function corrisponde(titolo: string, query: string): boolean {
-  const base = titolo.toLowerCase().replace(/[^a-z0-9.à-ù]+/g, " ").split(" ").filter(Boolean);
+  // un punto vale come lettera solo prima di una cifra ("m.2"): "4070 SUPER...TRATTABILE" ha la parola "super"
+  const base = titolo.toLowerCase().replace(/\.(?!\d)/g, " ").replace(/[^a-z0-9.à-ù]+/g, " ").split(" ").filter(Boolean);
   // "rtx4070" vale anche come "rtx 4070", "9060xt" come "9060 xt", "16gb" come "16 gb";
   // solo per sigle note, così un codice ricambio come "lta9060" non diventa "9060"
   const staccate = base.flatMap((p) =>
