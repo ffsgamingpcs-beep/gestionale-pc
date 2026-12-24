@@ -336,5 +336,15 @@ Deno.serve(async (req) => {
   // gruppi letti in questo giro (anche quelli scartati), per ricerca: non si rileggono per 24 ore.
   // Le ricerche diverse dello stesso gruppo nello stesso giro usano la cache in memoria.
   if (nuoviVisti.length) await db.from("ebay_gruppi_visti").upsert(nuoviVisti, { onConflict: "gruppo" });
+  // annunci nuovi: le notifiche partono subito, senza aspettare il giro di invia-notifiche (ogni 5 minuti)
+  if (nuovi > 0) {
+    try {
+      await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/invia-notifiche`, {
+        method: "POST", headers: { "x-cron-secret": seg.valore, "Content-Type": "application/json" }, body: "{}",
+      });
+    } catch (e) {
+      errori.push(`notifiche: ${String(e).slice(0, 100)}`);
+    }
+  }
   return new Response(JSON.stringify({ nuovi, gruppi_letti: gruppi.size, errori }), { headers: { "Content-Type": "application/json" } });
 });

@@ -3,6 +3,8 @@
 //   Cosa notificare lo sceglie Francesco dal gestionale: impostazioni.push_fonti (store), push_tipi (offerta, asta,
 //   bundle, avviso), push_sconto_min (% rispetto al riferimento) e ricerche.push_attivo (per componente).
 //   Aste salvate (interessante) in scadenza: avviso agli anticipi in impostazioni.push_aste_anticipi, se push_aste_salvate.
+//   Super notifica (push_super_attiva / push_super_sconto_min): una per annuncio, con super:true per sw.js,
+//   e anche su ntfy (priorità massima) se c'è il canale 'ntfy_topic' in segreti_interni.
 //   Nessuna pausa notturna: Francesco usa il "non disturbare" del telefono.
 // - dal gestionale con { "prova": true } e l'utente loggato (in utenti_autorizzati): notifica di prova ai suoi dispositivi.
 // Le chiavi VAPID stanno in segreti_interni (vapid_privata / vapid_pubblica), leggibile solo lato server, mai nel repo.
@@ -24,7 +26,7 @@ const corto = (t: string, n = 70) => (t.length > n ? t.slice(0, n - 1) + "…" :
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-  const { data: segreti } = await db.from("segreti_interni").select("nome, valore").in("nome", ["cron", "vapid_privata", "vapid_pubblica"]);
+  const { data: segreti } = await db.from("segreti_interni").select("nome, valore").in("nome", ["cron", "vapid_privata", "vapid_pubblica", "ntfy_topic"]);
   const s = Object.fromEntries((segreti ?? []).map((x: { nome: string; valore: string }) => [x.nome, x.valore]));
   const daCron = !!s.cron && req.headers.get("x-cron-secret") === s.cron;
   let utenteId: string | null = null;
@@ -47,7 +49,7 @@ Deno.serve(async (req) => {
   if (prova && utenteId) q = q.eq("user_id", utenteId);
   const { data: iscrizioni } = await q;
 
-  const invia = async (msg: { title: string; body: string; url: string; tag: string }) => {
+  const invia = async (msg: { title: string; body: string; url: string; tag: string; super?: boolean }) => {
     let inviate = 0;
     const errori: string[] = [];
     for (const i of (iscrizioni ?? []) as Iscrizione[]) {
@@ -67,12 +69,26 @@ Deno.serve(async (req) => {
   };
 
   if (prova) {
+    // { prova: true, super: true }: prova della super notifica (push che resta sullo schermo + ntfy con suoneria)
+    if (corpo?.super) {
+      let ntfy: number | string = "canale non configurato";
+      if (s.ntfy_topic) {
+        const r = await fetch("https://ntfy.sh/", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ topic: s.ntfy_topic, priority: 5, tags: ["fire"], title: "PROVA super offerta -55%: 99 €", message: "Prova della suoneria per le super offerte del gestionale." }),
+        }).catch(() => null);
+        ntfy = r?.status ?? "errore di rete";
+      }
+      const esito = await invia({ title: "🔥 PROVA super offerta -55%: 99 €", body: "Prova: questa notifica resta sullo schermo finché non la tocchi.", url: "./#offerte", tag: "prova-super", super: true });
+      return risposta({ dispositivi: (iscrizioni ?? []).length, ...esito, ntfy });
+    }
     const esito = await invia({ title: "Gestionale PC", body: "Notifica di prova: le notifiche funzionano su questo dispositivo.", url: "./", tag: "prova" });
     return risposta({ dispositivi: (iscrizioni ?? []).length, ...esito });
   }
 
   const { data: imp } = await db.from("impostazioni")
-    .select("push_attive, push_fonti, push_tipi, push_sconto_min, push_aste_salvate, push_aste_anticipi").eq("id", 1).single();
+    .select("push_attive, push_fonti, push_tipi, push_sconto_min, push_aste_salvate, push_aste_anticipi, push_super_attiva, push_super_sconto_min")
+    .eq("id", 1).single();
   const { data: ricerche } = await db.from("ricerche").select("id, push_attivo, prezzo_max");
   const maxDi = new Map<number, number>((ricerche ?? []).map((r: { id: number; prezzo_max: number }) => [r.id, Number(r.prezzo_max)]));
 
@@ -125,11 +141,55 @@ Deno.serve(async (req) => {
   const tipoDi = (a: Record<string, unknown>) =>
     a.bundle ? "bundle" : a.tipo === "asta" ? "asta" : a.totale === null ? "avviso" : "offerta";
   const { data: nuovi } = await db.from("annunci")
-    .select("id_esterno, fonte, titolo, totale, sconto_pct, tipo, bundle, bundle_affidabile, stato, ricerca_id")
+    .select("id_esterno, fonte, titolo, url, totale, sconto_pct, tipo, bundle, bundle_affidabile, stato, ricerca_id")
     .eq("notificato", false).order("sconto_pct", { ascending: false, nullsFirst: false }).limit(500);
   const tutti = nuovi ?? [];
+  // Super notifica: prezzo almeno push_super_sconto_min % sotto il riferimento (offerte a prezzo fisso e bundle affidabili,
+  // non aste e non "Da trattare"). Una notifica per annuncio, con il link diretto, che resta sullo schermo finché non la tocchi.
+  // Vale per tutti gli store e componenti: Francesco non vuole perderle.
+  const sogliaSuper = Number(imp?.push_super_sconto_min ?? 50);
+  const superOn = imp?.push_attive !== false && imp?.push_super_attiva !== false;
+  const eSuper = (a: Record<string, unknown>) =>
+    superOn && a.stato === "nuovo" && a.tipo !== "asta" && a.sconto_pct !== null && Number(a.sconto_pct) >= sogliaSuper &&
+    (!a.bundle || a.bundle_affidabile === true) && !daTrattare(a);
+  const superOfferte = tutti.filter(eSuper).slice(0, 5);
+  const superInviate = { annunci: superOfferte.length, inviate: 0, ntfy: 0, errori: [] as string[] };
+  // ntfy (app Android scelta da Francesco per la suoneria tipo sveglia): canale segreto in segreti_interni 'ntfy_topic', priorità massima
+  if (s.ntfy_topic) {
+    for (const a of superOfferte as Record<string, unknown>[]) {
+      try {
+        const r = await fetch("https://ntfy.sh/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            topic: s.ntfy_topic, priority: 5, tags: ["fire"],
+            title: `SUPER OFFERTA -${Math.round(Number(a.sconto_pct))}%: ${euro(a.totale)}`,
+            message: corto(String(a.titolo), 200), click: String(a.url || ""),
+          }),
+        });
+        if (r.ok) superInviate.ntfy++;
+        else superInviate.errori.push(`ntfy ${r.status}`);
+      } catch (e) {
+        superInviate.errori.push(`ntfy ${String(e).slice(0, 80)}`);
+      }
+    }
+  }
+  if ((iscrizioni ?? []).length) {
+    for (const a of superOfferte as Record<string, unknown>[]) {
+      const e = await invia({
+        title: `🔥 SUPER OFFERTA -${Math.round(Number(a.sconto_pct))}%: ${euro(a.totale)}`,
+        body: corto(String(a.titolo), 100),
+        url: String(a.url || "./#offerte"),
+        tag: `super-${a.fonte}-${a.id_esterno}`,
+        super: true,
+      });
+      superInviate.inviate += e.inviate;
+      superInviate.errori.push(...e.errori);
+    }
+  }
+  const giaSuper = new Set(superOfferte.map((a: Record<string, unknown>) => `${a.fonte}|${a.id_esterno}`));
   const daAvvisare = tutti.filter((a: Record<string, unknown>) =>
-    a.stato === "nuovo" && fonti.includes(String(a.fonte)) && tipi.includes(tipoDi(a)) &&
+    !giaSuper.has(`${a.fonte}|${a.id_esterno}`) && a.stato === "nuovo" && fonti.includes(String(a.fonte)) && tipi.includes(tipoDi(a)) &&
     !senzaPush.has(Number(a.ricerca_id)) && !daTrattare(a) &&
     (scontoMin <= 0 || (a.sconto_pct !== null && Number(a.sconto_pct) >= scontoMin))
   );
@@ -154,5 +214,5 @@ Deno.serve(async (req) => {
       await db.from("annunci").update({ notificato: true }).eq("fonte", fonte).in("id_esterno", ids.slice(i, i + 100));
     }
   }
-  return risposta({ guardati: tutti.length, in_notifica: daAvvisare.length, dispositivi: (iscrizioni ?? []).length, ...esito, aste_salvate: aste });
+  return risposta({ guardati: tutti.length, in_notifica: daAvvisare.length, dispositivi: (iscrizioni ?? []).length, ...esito, aste_salvate: aste, super: superInviate });
 });
