@@ -1075,8 +1075,8 @@ function linkDaUsare(p) {
 const MAX_COMPONENTI_RICERCA = 3;
 // Prezzo massimo automatico per cercare = riferimento + percentuale (0 = il riferimento stesso). Sopra il massimo consigliato
 // per comprare (prezzo max della ricerca) gli annunci sono "da trattare".
-// Prezzo minimo automatico: 40% del riferimento (come la soglia di eBay sul server), toglie scatole, cavi e accessori in cima all'ordine per prezzo
-const minRicerca = (r) => Number(r.prezzo_rif) > 0 ? Math.round(Number(r.prezzo_rif) * 0.4) : "";
+// Prezzo minimo automatico: ricerche.scarta_sotto_pct del riferimento (40% di partenza, come la soglia di eBay sul server), toglie scatole, cavi e accessori in cima all'ordine per prezzo
+const minRicerca = (r) => Number(r.prezzo_rif) > 0 ? Math.round(Number(r.prezzo_rif) * Number(r.scarta_sotto_pct ?? 40) / 100) : "";
 const maxRicerca = (r) => Math.round(Number(r.prezzo_rif) * (1 + Number(impostazioni.cerca_sopra_rif_pct ?? 0) / 100));
 
 function bloccoComponente(p, ricerca, numero) {
@@ -1751,6 +1751,7 @@ async function mostraRicerche() {
   $("#tab-ricerche").innerHTML = `
     <div class="card filtri" style="margin-bottom:12px">
       <label>Prezzo max automatico: riferimento meno <input type="number" id="impSconto" value="${pct}" min="0" max="90" style="width:70px"> %</label>
+      <label>Scarta gli annunci sotto il <input type="number" id="scartaTutti" min="0" max="95" value="40" style="width:60px"> % del riferimento <button class="b" id="scartaTuttiOk">Applica a tutti</button></label>
       <label style="margin-left:auto"><input type="checkbox" id="impNotifiche" ${impostazioni.notifiche_app_attive ? "checked" : ""}> Notifiche Vinted / Facebook dal telefono</label>
     </div>
     <div class="card" style="margin-bottom:12px">
@@ -1787,7 +1788,7 @@ async function mostraRicerche() {
     </div>
     <p class="meta">Avvisa solo per offerte sotto il prezzo massimo, spedizione inclusa. In <b>Auto</b> riferimento e massimo sono legati: se cambi uno, l'altro si aggiorna (massimo = riferimento meno ${pct}%). In <b>Manuale</b> i due prezzi sono indipendenti.</p>
     <table>
-      <tr><th>Componente</th><th>Parole cercate</th><th>Riferimento €</th><th>Modalità</th><th>Prezzo max €</th></tr>
+      <tr><th>Componente</th><th>Parole cercate</th><th>Riferimento €</th><th>Modalità</th><th>Prezzo max €</th><th title="Gli annunci a prezzo fisso sotto questa % del riferimento vengono scartati (aste escluse)">Scarta sotto %</th></tr>
       ${ricerche.map((r) => `<tr data-id="${r.id}">
         <td>${esc(r.nome)}<div class="meta">${esc(gruppoRicerca(r))}</div></td>
         <td><code>${esc(r.query)}</code>${r.escludi?.length ? `<div class="meta">esclude: ${esc(r.escludi.join(", "))}</div>` : ""}</td>
@@ -1796,6 +1797,7 @@ async function mostraRicerche() {
           <option value="true" ${r.prezzo_max_auto !== false ? "selected" : ""}>Auto −${pct}%</option>
           <option value="false" ${r.prezzo_max_auto === false ? "selected" : ""}>Manuale</option></select></td>
         <td><input type="number" data-campo="prezzo_max" value="${r.prezzo_max}" style="width:80px"></td>
+        <td><input type="number" data-campo="scarta_sotto_pct" min="0" max="95" value="${r.scarta_sotto_pct ?? 40}" style="width:60px"> <span class="meta">= ${euro(Number(r.prezzo_rif) * (r.scarta_sotto_pct ?? 40) / 100)}</span></td>
       </tr>`).join("")}
     </table>`;
   // Il database ricalcola i prezzi (trigger): dopo ogni modifica ricarica le ricerche
@@ -1812,11 +1814,21 @@ async function mostraRicerche() {
     const id = inp.closest("tr").dataset.id;
     const campo = inp.dataset.campo;
     const valore = inp.type === "checkbox" ? inp.checked : campo === "prezzo_max_auto" ? inp.value === "true" : Number(inp.value);
+    if (campo === "scarta_sotto_pct" && !(valore >= 0 && valore <= 95)) { alert("Scrivi una percentuale tra 0 e 95."); return ricarica(); }
     // In Auto il database ricalcola l'altro prezzo (riferimento <-> massimo); a Manuale si passa solo dal selettore
     const { error } = await db.from("ricerche").update({ [campo]: valore }).eq("id", id);
     if (error) alert("Errore: " + error.message);
     ricarica();
   });
+  // Soglia di scarto uguale per tutti i componenti (poi si può ritoccare riga per riga)
+  $("#scartaTuttiOk").onclick = async () => {
+    const v = Number($("#scartaTutti").value);
+    if (!(v >= 0 && v <= 95)) return alert("Scrivi una percentuale tra 0 e 95.");
+    if (!confirm(`Mettere "scarta sotto il ${v}% del riferimento" su tutti i ${ricerche.length} componenti?`)) return;
+    const { error } = await db.from("ricerche").update({ scarta_sotto_pct: v }).in("id", ricerche.map((r) => r.id));
+    if (error) alert("Errore: " + error.message);
+    ricarica();
+  };
   $("#impSconto").onchange = async (e) => {
     const v = Number(e.target.value);
     if (!(v >= 0 && v < 90)) return mostraRicerche();
