@@ -1896,6 +1896,40 @@ async function ricaricaPrezzi() {
 }
 
 // ------------------------------------------------------------ ricerche
+// Ricerche salvate su Subito (tabella ricerche_subito, la tiene aggiornata Claude): per ogni componente prezzo salvato
+// e scarto rispetto al riferimento attuale. Obiettivo di Francesco (24/12): prezzo salvato = riferimento +15%.
+let subitoSalvateAperto = false;
+const OBIETTIVO_SUBITO_PCT = 15;
+async function disegnaSubitoSalvate() {
+  const box = $("#subitoSalvate");
+  if (!box) return;
+  const { data, error } = await db.from("ricerche_subito").select("*").order("nome");
+  const righe = data ?? [];
+  const perComp = (id) => righe.filter((x) => (x.ricerca_ids ?? []).map(Number).includes(id));
+  const ultimo = righe.reduce((m, x) => (!m || x.aggiornata_il > m ? x.aggiornata_il : m), null);
+  let fuori = 0, senza = 0;
+  const corpo = perGruppo(ricerche).map(([g, l]) => `<tr><td colspan="5"><span class="gruppo-tit">${esc(nomeGruppo(g))}</span></td></tr>` + l.map((r) => {
+    const mie = perComp(r.id), rif = Number(r.prezzo_rif);
+    if (!mie.length) { senza++; return `<tr><td>${esc(r.nome)}</td><td colspan="4"><span class="chip neg">⚠️ nessuna ricerca salvata</span></td></tr>`; }
+    return mie.map((x, i) => {
+      const diff = x.prezzo_max != null && rif > 0 ? Math.round((Number(x.prezzo_max) / rif - 1) * 100) : null;
+      const lontano = diff != null && Math.abs(diff - OBIETTIVO_SUBITO_PCT) > 5;
+      if (lontano) fuori++;
+      return `<tr>${i === 0 ? `<td rowspan="${mie.length}">${esc(r.nome)}</td>` : ""}
+        <td>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.nome)} ↗️</a>` : esc(x.nome)}${x.zona ? ` <span class="meta">${esc(x.zona)}</span>` : ""}</td>
+        <td style="text-align:right">${x.prezzo_max != null ? euro(x.prezzo_max) : "<span class=meta>nessun massimo</span>"}</td>
+        <td style="text-align:right">${euro(rif)}</td>
+        <td style="text-align:right">${diff == null ? "" : `<b class="${lontano ? "neg" : "pos"}">${diff > 0 ? "+" : ""}${diff}%</b>${lontano ? " ⚠️" : ""}`}</td></tr>`;
+    }).join("");
+  }).join("")).join("");
+  box.innerHTML = `<details id="subitoSalvateBox" ${subitoSalvateAperto ? "open" : ""}><summary><b>🔔 Ricerche salvate su Subito</b>
+      <span class="meta">(${righe.length} ricerche${fuori ? ` · ${fuori} con prezzo da aggiornare` : ""}${senza ? ` · ${senza} componenti senza ricerca` : ""})</span></summary>
+    ${error ? `<div class="err">${esc(error.message)}</div>` : ""}
+    <p class="meta" style="margin:4px 0">Le ricerche con avviso email salvate nel tuo account Subito, con il prezzo massimo impostato e quanto sta sopra il riferimento attuale del gestionale. L'obiettivo è +${OBIETTIVO_SUBITO_PCT}%: ⚠️ quando si scosta di più di 5 punti (il riferimento è cambiato). Il gestionale non legge Subito da solo: le aggiorna Claude quando glielo chiedi. ${ultimo ? `Ultimo aggiornamento: ${quando(ultimo)}.` : "Ancora nessuna ricerca registrata."}</p>
+    <div style="overflow-x:auto"><table><thead><tr><th>Componente</th><th>Ricerca su Subito</th><th style="text-align:right">Prezzo salvato</th><th style="text-align:right">Riferimento</th><th style="text-align:right">Sopra il rif.</th></tr></thead><tbody>${corpo}</tbody></table></div>
+  </details>`;
+  $("#subitoSalvateBox").ontoggle = (e) => (subitoSalvateAperto = e.target.open);
+}
 async function mostraRicerche() {
   const pct = Number(impostazioni.sconto_minimo_percento ?? 15);
   $("#tab-ricerche").innerHTML = `
@@ -1905,6 +1939,7 @@ async function mostraRicerche() {
       <label>Scarta gli annunci sotto il <input type="number" id="scartaTutti" min="0" max="95" value="40" style="width:60px"> % del riferimento <button class="b" id="scartaTuttiOk">Applica a tutti</button></label>
       <label style="margin-left:auto"><input type="checkbox" id="impNotifiche" ${impostazioni.notifiche_app_attive ? "checked" : ""}> Notifiche Vinted / Facebook dal telefono</label>
     </div>
+    <div class="card" id="subitoSalvate" style="margin-bottom:12px"><b>🔔 Ricerche salvate su Subito</b> <span class="meta">Caricamento…</span></div>
     <div class="card" style="margin-bottom:12px">
       <b>📱 Notifiche push sul telefono</b>
       <p class="meta" style="margin:4px 0">Ogni 5 minuti, se ci sono nuove offerte "Compralo subito" o bundle con risparmio sicuro, arriva una notifica anche a gestionale chiuso. Attivala su ogni dispositivo che vuoi (sul telefono apri il gestionale con Chrome). Di notte usa il "non disturbare" del telefono.</p>
@@ -2023,6 +2058,7 @@ async function mostraRicerche() {
   document.querySelectorAll("#tab-ricerche [data-push-ric]").forEach((c) => c.onchange = () => salvaPushRic([Number(c.dataset.pushRic)], c.checked));
   document.querySelectorAll('#tab-ricerche [data-cat="push"]').forEach((c) => c.onchange = () => salvaPushRic(idsCategoria(c), c.checked));
   segnaParziali($("#tab-ricerche"));
+  disegnaSubitoSalvate();
   document.querySelectorAll("#tab-ricerche [data-push-tutti]").forEach((b) => b.onclick = () => salvaPushRic(ricerchePush().map((r) => r.id), b.dataset.pushTutti === "1"));
   // Un solo pulsante: attiva o disattiva le notifiche push di QUESTO dispositivo
   const pulsantePush = async () => {
