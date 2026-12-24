@@ -1,7 +1,7 @@
 // Service worker: rende il gestionale installabile e lo apre anche con rete assente o lenta.
 // Strategia: prima la rete (così vedi sempre l'ultima versione), la copia salvata solo se la rete non risponde.
 // I dati (Supabase) non passano di qui: arrivano sempre dal cloud.
-const CACHE = "gestionale-v5";
+const CACHE = "gestionale-v6";
 const FILE = ["./", "./index.html", "./manifest.webmanifest", "./icona-192.png", "./icona-512.png"];
 
 self.addEventListener("install", (e) => {
@@ -15,7 +15,8 @@ self.addEventListener("fetch", (e) => {
   const nostro = url.origin === self.location.origin || url.hostname === "esm.sh";
   if (e.request.method !== "GET" || !nostro) return;
   e.respondWith(
-    fetch(e.request)
+    // le pagine del gestionale si ricontrollano sempre sul server (niente versione vecchia dalla cache del browser)
+    fetch(url.origin === self.location.origin ? new Request(e.request, { cache: "no-cache" }) : e.request)
       .then((r) => { if (r.ok) { const copia = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copia)); } return r; })
       .catch(() => caches.match(e.request).then((r) => r ?? caches.match("./index.html")))
   );
