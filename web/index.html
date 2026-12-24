@@ -1023,8 +1023,19 @@ async function annullaPc(id) {
 // pronta da incollare nella chat del progetto: Claude apre il link, scarta gli annunci sbagliati
 // e mette quelli buoni nella pagina Offerte. Nessuna ricerca parte da sola.
 const CHAT_PROGETTO = "https://claude.ai/code/project/chan_01Un1A1Uf6k54VfNzbU78RNm";
+// Ritiro a mano entro 40 km da Legnago (calcolo del 24/12/2026 sui centri dei comuni): Verona, Padova, Vicenza, Rovigo e Mantova
+// ci rientrano in parte; di Ferrara solo Bondeno (35 km), di Modena Mirandola e Finale Emilia (39-40 km).
+// Elenco dei comuni: /mnt/project-files/gestionale/zona-ritiro-legnago.md
+const PROVINCE_LEGNAGO = [["veneto/verona", "Verona"], ["veneto/padova", "Padova"], ["veneto/vicenza", "Vicenza"], ["veneto/rovigo", "Rovigo"], ["lombardia/mantova", "Mantova"]];
 const ZONE = {
+  "legnago40": "Entro 40 km da Legnago (VR, PD, VI, RO, MN)",
   "veneto/verona": "Provincia di Verona",
+  "veneto/padova": "Provincia di Padova",
+  "veneto/vicenza": "Provincia di Vicenza",
+  "veneto/rovigo": "Provincia di Rovigo",
+  "lombardia/mantova": "Provincia di Mantova",
+  "emilia-romagna/ferrara": "Provincia di Ferrara",
+  "emilia-romagna/modena": "Provincia di Modena",
   "veneto": "Veneto",
   "italia": "Tutta Italia",
 };
@@ -1044,8 +1055,8 @@ function alternative(query) {
 const paroleDivise = (p) => p.parole.split("|").map((x) => x.trim()).filter(Boolean);
 
 // Ritiro a mano: annunci della zona scelta. Spedizione: annunci spedibili da tutta Italia (filtro shp di Subito).
-function linkSubito(p, modo, parole = p.parole) {
-  const [regione, provincia] = (modo === "spedizione" ? "italia" : p.zona).split("/");
+function linkSubito(p, modo, parole = p.parole, zona = p.zona) {
+  const [regione, provincia] = (modo === "spedizione" ? "italia" : zona).split("/");
   const percorso = `https://www.subito.it/annunci-${regione}/vendita/informatica/${provincia ? provincia + "/" : ""}`;
   const q = new URLSearchParams({ q: parole.trim() });
   if (p.min) q.set("ps", p.min);
@@ -1059,7 +1070,7 @@ function linkSubito(p, modo, parole = p.parole) {
 // Marketplace non ha un filtro affidabile per la spedizione dal link, lo controlla Claude aprendo l'annuncio.
 const FB_LEGNAGO = "109280522423848";
 function linkFacebook(p, parole) {
-  const q = new URLSearchParams({ query: parole.trim(), exact: "false", radius: p.consegna === "ritiro" ? "60" : "250" });
+  const q = new URLSearchParams({ query: parole.trim(), exact: "false", radius: p.consegna === "ritiro" ? (p.zona === "legnago40" ? "40" : "60") : "250" });
   if (p.min) q.set("minPrice", p.min);
   if (p.max) q.set("maxPrice", p.max);
   if (p.ordine === "priceasc") q.set("sortBy", "price_ascend"); else q.set("sortBy", "creation_time_descend");
@@ -1097,8 +1108,10 @@ function linkDaUsare(p) {
   if (!siti.includes("subito")) return fb;
   const modi = p.consegna === "tutti" ? [["ritiro", "ritiro a mano"], ["spedizione", "con spedizione"]]
     : [[p.consegna, p.consegna === "ritiro" ? "ritiro a mano" : "con spedizione"]];
-  return [...alt.flatMap((parole) => modi.map(([modo, nome]) =>
-    [linkSubito(p, modo, parole), [alt.length > 1 ? parole : "", modi.length > 1 ? nome : ""].filter(Boolean).join(", "), "Subito"])), ...fb];
+  // "Entro 40 km da Legnago": Subito filtra per una provincia alla volta, quindi un link di ritiro per ogni provincia
+  return [...alt.flatMap((parole) => modi.flatMap(([modo, nome]) =>
+    (modo === "ritiro" && p.zona === "legnago40" ? PROVINCE_LEGNAGO : [[p.zona, ""]]).map(([zona, prov]) =>
+      [linkSubito(p, modo, parole, zona), [alt.length > 1 ? parole : "", modi.length > 1 ? nome : "", prov].filter(Boolean).join(", "), "Subito"]))), ...fb];
 }
 
 // Quanti componenti al massimo in una sola richiesta a Claude (cambia qui se serve)
@@ -1120,7 +1133,8 @@ function bloccoComponente(p, ricerca, numero) {
     `Prezzo: ${p.min ? "da " + p.min + " € " : ""}fino a ${p.max || "?"} € spedizione inclusa`,
     `Età massima: scarta gli annunci pubblicati da più di ${impostazioni.annunci_eta_max_giorni ?? 60} giorni; salva la data di pubblicazione in pubblicato_il (vuota se non si vede).`,
     ricerca?.prezzo_max ? `Massimo consigliato per comprare: ${ricerca.prezzo_max} €. Gli annunci tra ${ricerca.prezzo_max} € e il prezzo massimo sono "da trattare": salvali lo stesso e segnalali con il prezzo da proporre (${ricerca.prezzo_max} €).` : "",
-    `Consegna: ${CONSEGNE[p.consegna]}${p.consegna !== "spedizione" ? ` (ritiro in zona: ${ZONE[p.zona]})` : ""}`,
+    `Consegna: ${CONSEGNE[p.consegna]}${p.consegna !== "spedizione" ? ` (ritiro in zona: ${ZONE[p.zona] ?? p.zona})` : ""}`,
+    p.consegna !== "spedizione" && p.zona === "legnago40" ? "Ritiro a mano solo se il comune dell'annuncio è entro 40 km da Legnago (elenco dei comuni in /mnt/project-files/gestionale/zona-ritiro-legnago.md); più lontano vale solo con spedizione." : "",
     p.note ? `Altre indicazioni: ${p.note}` : "",
   ].filter((r) => r !== "");
 }
@@ -1153,12 +1167,21 @@ function mostraCerca() {
       const siti = v.siti != null && !v.siti.split(",").includes("ebay") ? [v.siti, "ebay"].filter(Boolean).join(",") : v.siti;
       return [id, { ...v, siti, min: v.min === "" && r ? minRicerca(r) : v.min }];
     }));
+  // 24/12: la zona di ritiro passa da "Provincia di Verona" a "Entro 40 km da Legnago" (una volta sola, poi la scelta resta tua)
+  if (!localStorage.getItem("zonaLegnago40")) {
+    Object.values(salvati).forEach((v) => { if (v.zona === "veneto/verona") v.zona = "legnago40"; });
+    localStorage.setItem("cercaSubito5", JSON.stringify(salvati));
+    const l = JSON.parse(localStorage.getItem("cercaLista") || "[]");
+    l.forEach((v) => { if (v.p?.zona === "veneto/verona") v.p.zona = "legnago40"; });
+    localStorage.setItem("cercaLista", JSON.stringify(l));
+    localStorage.setItem("zonaLegnago40", "1");
+  }
   const el = $("#tab-cerca");
   el.innerHTML = `
     <div class="card" id="csConsigli"><h2 class="sez" style="margin-top:0">📊 Cosa cercare</h2><p class="meta">Caricamento…</p></div>
     <div class="card">
       <h2 class="sez" style="margin-top:0">🔎 Ricerca semi manuale: Subito, Facebook Marketplace, Vinted ed eBay</h2>
-      <p class="meta">Scegli il componente, i siti e i parametri. I pulsanti ↗️ aprono i risultati filtrati: su Subito ai risultati filtrati (con ritiro e spedizione insieme sono due ricerche: una nella tua zona, una sugli annunci spediti da tutta Italia); su Facebook Marketplace la ricerca è intorno a Legnago (60 km per il solo ritiro, 250 km altrimenti); Vinted è solo con spedizione da tutta Italia, quindi non compare con "Solo ritiro a mano". eBay: "Cerca su eBay ora" fa una ricerca completa dal server (usato a prezzo fisso, tutte le pagine, anche gli annunci vecchi che il controllo ogni 10 minuti non vede), aggiorna i prezzi degli annunci eBay già trovati e toglie quelli non più disponibili; i risultati arrivano subito in Offerte, senza Claude. "Chiedi a Claude" copia una richiesta pronta: incollala nella chat del progetto e Claude controlla gli annunci per te e mette quelli buoni nella pagina Offerte (serve il PC acceso con l'app Claude aperta).</p>
+      <p class="meta">Scegli il componente, i siti e i parametri. I pulsanti ↗️ aprono i risultati filtrati: su Subito ai risultati filtrati (con ritiro e spedizione insieme sono due ricerche: una nella tua zona, una sugli annunci spediti da tutta Italia); su Facebook Marketplace la ricerca è intorno a Legnago (per il solo ritiro 40 km con la zona "Entro 40 km da Legnago", altrimenti 60 km; 250 km con la spedizione); Vinted è solo con spedizione da tutta Italia, quindi non compare con "Solo ritiro a mano". eBay: "Cerca su eBay ora" fa una ricerca completa dal server (usato a prezzo fisso, tutte le pagine, anche gli annunci vecchi che il controllo ogni 10 minuti non vede), aggiorna i prezzi degli annunci eBay già trovati e toglie quelli non più disponibili; i risultati arrivano subito in Offerte, senza Claude. "Chiedi a Claude" copia una richiesta pronta: incollala nella chat del progetto e Claude controlla gli annunci per te e mette quelli buoni nella pagina Offerte (serve il PC acceso con l'app Claude aperta).</p>
       <div class="filtri" style="margin-top:12px">
         <select id="csRicerca" style="min-width:220px">
           <option value="">— ricerca personalizzata —</option>
@@ -1241,7 +1264,7 @@ function mostraCerca() {
     const p = (r && salvati[r.id]) || {
       parole: r ? alternative(r.query).join(" | ") : "",
       escludi: r ? (r.escludi ?? []).join(", ") : "",
-      min: r ? minRicerca(r) : "", max: r ? maxRicerca(r) : "", zona: "veneto/verona", ordine: "priceasc", consegna: "tutti", note: "",
+      min: r ? minRicerca(r) : "", max: r ? maxRicerca(r) : "", zona: "legnago40", ordine: "priceasc", consegna: "tutti", note: "",
     };
     $("#csParole").value = p.parole; $("#csEscludi").value = p.escludi; $("#csMin").value = p.min; $("#csMax").value = p.max;
     $("#csZona").value = p.zona; $("#csOrdine").value = p.ordine; $("#csConsegna").value = p.consegna ?? "tutti"; $("#csNote").value = p.note;
@@ -1349,7 +1372,7 @@ function mostraCerca() {
       </tbody></table></div>`}`;
     box.querySelectorAll("[data-ripeti]").forEach((b) => b.onclick = () => {
       const x = righe.find((y) => y.id === Number(b.dataset.ripeti));
-      const base = { parole: "", escludi: "", min: "", max: "", zona: "veneto/verona", ordine: "priceasc", consegna: "tutti", note: "" };
+      const base = { parole: "", escludi: "", min: "", max: "", zona: "legnago40", ordine: "priceasc", consegna: "tutti", note: "" };
       const voci = x.voci.map((v) => { const { ricerca_id, nome, ...p } = v; return { ricercaId: ricerca_id, p: { ...base, ...p, ...(x.origine === "ebay" ? { siti: "ebay" } : {}) } }; });
       if (voci.length === 1 && voci[0].ricercaId) {
         lista = []; salvaLista(); disegnaLista();
@@ -1372,7 +1395,7 @@ function mostraCerca() {
     const nuovi = lista3.filter((r) => !lista.some((v) => v.ricercaId === r.id));
     lista.push(...nuovi.map((r) => ({ ricercaId: r.id, p: salvati[r.id] ?? {
       parole: alternative(r.query).join(" | "), escludi: (r.escludi ?? []).join(", "), min: minRicerca(r), max: maxRicerca(r),
-      zona: "veneto/verona", ordine: "priceasc", consegna: "tutti", note: "", siti: "subito,facebook,vinted,ebay" } })));
+      zona: "legnago40", ordine: "priceasc", consegna: "tutti", note: "", siti: "subito,facebook,vinted,ebay" } })));
     salvaLista(); disegnaLista(); aggiorna();
     $("#csEsito").textContent = nuovi.length ? `Aggiunti: ${nuovi.map((r) => r.nome).join(", ")} (${lista.length} in lista). Premi "Chiedi a Claude" e/o "Cerca su eBay ora".` : "Erano già tutti in lista.";
     $("#csLista").scrollIntoView({ behavior: "smooth", block: "center" });
