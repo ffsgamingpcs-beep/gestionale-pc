@@ -1,7 +1,7 @@
 // Service worker: rende il gestionale installabile e lo apre anche con rete assente o lenta.
 // Strategia: prima la rete (così vedi sempre l'ultima versione), la copia salvata solo se la rete non risponde.
 // I dati (Supabase) non passano di qui: arrivano sempre dal cloud.
-const CACHE = "gestionale-v4";
+const CACHE = "gestionale-v5";
 const FILE = ["./", "./index.html", "./manifest.webmanifest", "./icona-192.png", "./icona-512.png"];
 
 self.addEventListener("install", (e) => {
@@ -26,8 +26,10 @@ self.addEventListener("push", (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data ? e.data.text() : "" }; }
   const url = new URL(d.url || "./", self.registration.scope).href;
+  // Super notifica (offerte molto sotto il riferimento): resta sullo schermo finché non la tocchi e vibra a lungo
+  const extra = d.super ? { requireInteraction: true, renotify: true, silent: false, vibrate: [500, 200, 500, 200, 500, 200, 1000] } : {};
   e.waitUntil(self.registration.showNotification(d.title || "Gestionale PC", {
-    body: d.body || "", tag: d.tag || "gestionale", data: { url }, icon: "icona-192.png", badge: "icona-192.png",
+    body: d.body || "", tag: d.tag || "gestionale", data: { url }, icon: "icona-192.png", badge: "icona-192.png", ...extra,
   }));
 });
 self.addEventListener("notificationclick", (e) => {
