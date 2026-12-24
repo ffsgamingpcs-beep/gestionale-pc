@@ -1476,7 +1476,13 @@ function componentiDiRicercaSubito(nome) {
   const generiche = new Set(["ram", "memoria", "memorie", "scheda", "madre", "video", "grafica", "m2", "nvme"]);
   const parole = String(nome).toLowerCase().split(/\s+/).map(compatto).filter((w) => w && !generiche.has(w));
   if (!parole.length) return [];
-  return ricerche.filter((r) => { const t = compatto(r.nome) + compatto(r.query); return parole.every((w) => t.includes(w)); });
+  const trovati = ricerche.filter((r) => { const t = compatto(r.nome) + compatto(r.query); return parole.every((w) => t.includes(w)); });
+  // il più specifico vince: "rtx 4070" va alla RTX 4070 e non anche alla 4070 Super / Ti (il cui nome inizia con quello di un altro trovato)
+  // se il nome della ricerca compare intero e attaccato nel nome di qualche componente, valgono solo quelli ("rtx 4070 super" non va alla Ti Super)
+  const frase = parole.join("");
+  const esatti = trovati.filter((r) => compatto(r.nome).includes(frase) || compatto(r.query).includes(frase));
+  const base = esatti.length ? esatti : trovati;
+  return base.filter((c) => !base.some((d) => d !== c && compatto(c.nome).startsWith(compatto(d.nome)) && compatto(c.nome) !== compatto(d.nome)));
 }
 async function disegnaConsigli() {
   const box = $("#csConsigli");
