@@ -50,6 +50,8 @@
   .stato-comprato { border-left:4px solid var(--ok); }
   .stato-interessante { border-left:4px solid var(--warn); }
   .stato-scartato:not(.contattato) { opacity:.55; }
+  .gruppo-tit { display:block; font-weight:700; font-size:14px; color:var(--acc); border-bottom:2px solid var(--acc); padding:2px 0 3px; margin:8px 0 4px; }
+  .sotto-tit { display:inline-block; margin:0 10px 4px 0; font-size:13px; font-weight:600; }
   h2.sez { font-size:15px; margin:22px 0 4px; }
   .build h3 { margin:0; font-size:16px; }
   .build table { border:0; margin-top:8px; }
@@ -142,7 +144,25 @@ const CATEGORIE = { gpu: "Scheda video", cpu: "Processore", scheda_madre: "Sched
 
 let ricerche = [];
 // Ordine dei componenti in tutti i menu ed elenchi: per gruppo (le RAM divise in DDR4, DDR5 e portatile), poi per nome
-const GRUPPI = ["Schede video", "Processori", "Schede madri", "RAM DDR4 desktop", "RAM DDR5 desktop", "RAM portatile", "SSD", "Alimentatori", "Case", "Dissipatori", "Altro"];
+// Le RAM per portatile non ci sono più (24/12, Francesco): le loro ricerche sono archiviate (ricerche.archiviata)
+const GRUPPI = ["Schede video", "Processori", "Schede madri", "RAM DDR4 desktop", "RAM DDR5 desktop", "SSD", "Alimentatori", "Case", "Dissipatori", "Altro"];
+const ICONE_GRUPPI = { "Schede video": "🎮", "Processori": "🧠", "Schede madri": "🧩", "RAM DDR4 desktop": "💾", "RAM DDR5 desktop": "💾", "SSD": "💽", "Alimentatori": "🔌", "Case": "🗄️", "Dissipatori": "❄️", "Altro": "📦" };
+const nomeGruppo = (g) => `${ICONE_GRUPPI[g] ?? ""} ${g}`.trim();
+// Sottogruppi selezionabili: schede video e processori NVIDIA/Intel/AMD
+function sottogruppo(r) {
+  const t = `${r.nome} ${r.query ?? ""}`.toLowerCase();
+  const g = gruppoRicerca(r);
+  if (g === "Schede video") return /rtx|gtx|nvidia|geforce/.test(t) ? "NVIDIA" : /\brx\b|radeon|amd|\brx ?\d/.test(t) ? "AMD" : null;
+  if (g === "Processori") return /ryzen|amd|threadripper/.test(t) ? "AMD" : /intel|\bi[3579]\b|\bi[3579]-|core|ultra/.test(t) ? "Intel" : null;
+  return null;
+}
+const sottogruppi = (l) => {
+  const nomi = [...new Set(l.map(sottogruppo).filter(Boolean))].sort();
+  return nomi.length ? nomi.map((n) => [n, l.filter((r) => sottogruppo(r) === n)]) : [];
+};
+let ricercheArchiviate = new Set();
+// Toglie le ricerche archiviate (es. RAM per portatile) e se le ricorda per nascondere anche i loro annunci
+const soloAttive = (lista) => { ricercheArchiviate = new Set(lista.filter((r) => r.archiviata).map((r) => r.id)); return lista.filter((r) => !r.archiviata); };
 function gruppoRicerca(r) {
   if (r.categoria === "ram") {
     const t = `${r.nome} ${r.query ?? ""} ${r.memoria ?? ""} ${r.formato ?? ""}`.toLowerCase();
@@ -158,12 +178,15 @@ const perGruppo = (lista) => GRUPPI.map((g) => [g, lista.filter((r) => gruppoRic
 // Casella "tutta la categoria" nei menu con più componenti: spuntata se lo sono tutti, a metà se solo alcuni
 const casellaCategoria = (tipo, g, l, acceso) => {
   const on = l.filter(acceso).length;
-  return `<label style="display:block"><input type="checkbox" data-cat="${tipo}" data-ids="${l.map((r) => r.id).join(",")}" ${on === l.length ? "checked" : ""} ${on && on < l.length ? "data-parziale" : ""}> <b>${esc(g)}</b> <span class="meta">(tutta la categoria)</span></label>`;
+  const casella = (ll) => { const n = ll.filter(acceso).length; return `<input type="checkbox" data-cat="${tipo}" data-ids="${ll.map((r) => r.id).join(",")}" ${n === ll.length ? "checked" : ""} ${n && n < ll.length ? "data-parziale" : ""}>`; };
+  const sotto = sottogruppi(l);
+  return `<label class="gruppo-tit">${casella(l)} ${esc(nomeGruppo(g))} <span class="meta" style="font-weight:400">(tutta la categoria${on ? `, ${on} di ${l.length}` : ""})</span></label>
+    ${sotto.length ? `<div>${sotto.map(([n, ll]) => `<label class="sotto-tit">${casella(ll)} ${esc(n)}</label>`).join("")}</div>` : ""}`;
 };
 const idsCategoria = (c) => c.dataset.ids.split(",").map(Number);
 const segnaParziali = (root) => root.querySelectorAll("[data-cat][data-parziale]").forEach((c) => (c.indeterminate = true));
 const opzioniRicerche = (scelta, etichetta = (r) => r.nome) => perGruppo(ricerche).map(([g, l]) =>
-  `<optgroup label="${esc(g)}">${l.map((r) => `<option value="${r.id}" ${String(r.id) === String(scelta) ? "selected" : ""}>${esc(etichetta(r))}</option>`).join("")}</optgroup>`).join("");
+  `<optgroup label="${esc(nomeGruppo(g))}">${l.map((r) => `<option value="${r.id}" ${String(r.id) === String(scelta) ? "selected" : ""}>${esc(etichetta(r))}</option>`).join("")}</optgroup>`).join("");
 let modelli = [];
 let impostazioni = { budget_mensile: 1000, ricarico_pc_percento: 10, margine_minimo: 150 };
 let filtroStato = "attivi";
@@ -232,7 +255,7 @@ async function caricaTutto() {
     db.from("modelli").select("*").order("categoria").order("valore_usato", { ascending: false }),
     db.from("impostazioni").select("*").eq("id", 1).maybeSingle(),
   ]);
-  ricerche = ordinaRicerche(r.data ?? []);
+  ricerche = ordinaRicerche(soloAttive(r.data ?? []));
   modelli = m.data ?? [];
   if (i.data) impostazioni = i.data;
   mostraCerca();
@@ -263,7 +286,7 @@ async function mostraOfferte() {
   const giorniOnline = (a) => a.pubblicato_il ? Math.floor((Date.now() - new Date(a.pubblicato_il)) / 864e5) : null;
   // vale per ogni sezione, stato e store; gli annunci senza data di pubblicazione restano visibili
   const troppoVecchio = (a) => giorniOnline(a) > etaMax;
-  const senzaSpenti = (annunci ?? []).filter((a) => !(a.fonte === "ebay" && ebaySpento.has(a.ricerca_id)));
+  const senzaSpenti = (annunci ?? []).filter((a) => !(a.fonte === "ebay" && ebaySpento.has(a.ricerca_id)) && !ricercheArchiviate.has(a.ricerca_id));
   const nascostiVecchi = senzaSpenti.filter(troppoVecchio).length;
   // Aste: nascoste ovunque se il tasto è spento (tranne nella sezione Aste); con le ore impostate solo quelle che finiscono entro quel tempo
   const astaFinita = (a) => a.scade_il && new Date(a.scade_il) < Date.now();
@@ -514,7 +537,7 @@ async function cambiaStato(fonte, id, stato, annuncio) {
 const nomeModello = (id) => modelli.find((m) => m.id === id)?.nome;
 const opzioniModelli = (sel, categoria) => `<option value="">— scegli dal catalogo —</option>` +
   perGruppo(ordinaRicerche(modelli.filter((m) => !categoria || m.categoria === categoria))).map(([g, lista]) =>
-    `<optgroup label="${esc(g)}">${lista.map((m) => `<option value="${m.id}" ${m.id === sel ? "selected" : ""}>${esc(m.nome)}</option>`).join("")}</optgroup>`).join("");
+    `<optgroup label="${esc(nomeGruppo(g))}">${lista.map((m) => `<option value="${m.id}" ${m.id === sel ? "selected" : ""}>${esc(m.nome)}</option>`).join("")}</optgroup>`).join("");
 
 let componenti = [];
 async function mostraMagazzino() {
@@ -1222,11 +1245,10 @@ function mostraCerca() {
       </div>
       <div class="card" style="margin:10px 0 0;background:var(--bg2, transparent)">
         <b>Componenti nella richiesta a Claude</b> <span class="meta">(nessun limite)</span>
-        <p class="meta" style="margin:4px 0">Scegli un componente in alto e premi "➕ Aggiungi questo componente" accanto al menu: poi scegline un altro. Oppure aggiungi una categoria intera (salta quelli in pausa 🚫 e quelli già in lista). Se la lista è vuota, Claude cerca solo il componente qui sopra.</p>
+        <p class="meta" style="margin:4px 0">Scegli un componente in alto e premi "➕ Aggiungi questo componente" accanto al menu, oppure spunta componenti e categorie intere qui sotto (una categoria salta i componenti in pausa 🚫). Se la lista è vuota, Claude cerca solo il componente qui sopra.</p>
+        <details id="csMenu" class="card" style="margin:6px 0;padding:6px 10px"><summary><b>☑️ Scegli componenti e categorie</b></summary><div id="csMenuCorpo"></div></details>
         <div id="csLista"></div>
         <div class="azioni" style="margin-top:6px">
-          <select id="csCategoria"><option value="">— categoria intera —</option>${perGruppo(ricerche).map(([g]) => `<option>${esc(g)}</option>`).join("")}</select>
-          <button class="b" id="csAggiungiCat">➕ Aggiungi categoria</button>
           <button class="b" id="csSvuota">🗑️ Svuota lista</button>
           <button class="b p" id="csClaude">🤖 Chiedi a Claude</button>
           <button class="b" id="csEbayOra">🛒 Cerca su eBay ora</button>
@@ -1255,6 +1277,24 @@ function mostraCerca() {
     }).join("") : `<span class="meta">Nessun componente in lista.</span>`;
     $("#csClaude").textContent = lista.length > 1 ? `🤖 Chiedi a Claude (${lista.length} componenti)` : "🤖 Chiedi a Claude";
     $("#csLista").querySelectorAll("[data-togli]").forEach((b) => b.onclick = () => { lista.splice(Number(b.dataset.togli), 1); salvaLista(); disegnaLista(); aggiorna(); });
+    // menu a caselle come il filtro Componenti delle Offerte: spuntare aggiunge alla lista, togliere la spunta la toglie
+    const inLista = (r) => lista.some((v) => v.ricercaId === r.id);
+    const corpo = $("#csMenuCorpo");
+    corpo.innerHTML = `<div style="columns:240px;column-gap:16px">${perGruppo(ricerche).map(([g, l]) => `<div style="break-inside:avoid;margin-bottom:8px">${casellaCategoria("cs", g, l, inLista)}
+      ${l.map((r) => `<label style="display:block"><input type="checkbox" data-cs-comp="${r.id}" ${inLista(r) ? "checked" : ""}> ${esc(r.nome)}${r.mercato_attivo === false ? " 🚫" : ""}</label>`).join("")}</div>`).join("")}</div>`;
+    segnaParziali(corpo);
+    const togli = (ids) => { lista = lista.filter((v) => !ids.includes(v.ricercaId)); salvaLista(); disegnaLista(); aggiorna(); };
+    corpo.querySelectorAll("[data-cs-comp]").forEach((c) => c.onchange = () => {
+      const r = ricerche.find((x) => x.id === Number(c.dataset.csComp));
+      if (c.checked) metteInLista?.([r], { scorri: false }); else togli([r.id]);
+    });
+    corpo.querySelectorAll('[data-cat="cs"]').forEach((c) => c.onchange = () => {
+      const ids = idsCategoria(c);
+      if (!c.checked) return togli(ids);
+      const l = ricerche.filter((r) => ids.includes(r.id) && r.mercato_attivo !== false);
+      if (!l.length) { alert("Sono tutti in pausa 🚫: spuntali uno per uno se vuoi cercarli lo stesso."); return disegnaLista(); }
+      metteInLista?.(l, { scorri: false });
+    });
   };
   const aggiorna = () => {
     const p = leggi();
@@ -1314,13 +1354,6 @@ function mostraCerca() {
     window.open(CHAT_PROGETTO, "_blank", "noopener");
   };
   // eBay: ricerca completa dal server (funzione cerca-ebay del thread avvisi), un componente alla volta
-  $("#csAggiungiCat").onclick = () => {
-    const g = $("#csCategoria").value;
-    if (!g) return alert("Scegli una categoria.");
-    const l = ricerche.filter((r) => gruppoRicerca(r) === g && r.mercato_attivo !== false);
-    if (!l.length) return alert("In questa categoria sono tutti in pausa 🚫.");
-    metteInLista(l);
-  };
   $("#csSvuota").onclick = () => { if (lista.length && confirm("Togliere tutti i componenti dalla lista?")) { lista = []; salvaLista(); disegnaLista(); aggiorna(); } };
   $("#csEbayOra").onclick = async (e) => {
     // Il pulsante è già la scelta di eBay: cerca tutti i componenti in lista (o quello qui sopra), qualunque sito avessero quando li hai aggiunti
@@ -1414,14 +1447,14 @@ function mostraCerca() {
     });
   }
   // aggiunge in fondo alla lista (senza doppioni) con i parametri salvati del componente o quelli di partenza
-  metteInLista = (lista3) => {
+  metteInLista = (lista3, { scorri = true } = {}) => {
     const nuovi = lista3.filter((r) => !lista.some((v) => v.ricercaId === r.id));
     lista.push(...nuovi.map((r) => ({ ricercaId: r.id, p: salvati[r.id] ?? {
       parole: alternative(r.query).join(" | "), escludi: (r.escludi ?? []).join(", "), min: minRicerca(r), max: maxRicerca(r),
       zona: "legnago40", ordine: "priceasc", consegna: "tutti", note: "", siti: "subito,facebook,vinted,ebay" } })));
     salvaLista(); disegnaLista(); aggiorna();
     $("#csEsito").textContent = nuovi.length ? `Aggiunti: ${nuovi.map((r) => r.nome).join(", ")} (${lista.length} in lista). Premi "Chiedi a Claude" e/o "Cerca su eBay ora".` : "Erano già tutti in lista.";
-    $("#csLista").scrollIntoView({ behavior: "smooth", block: "center" });
+    if (scorri) $("#csLista").scrollIntoView({ behavior: "smooth", block: "center" });
   };
   disegnaLista();
   compila();
@@ -1483,7 +1516,7 @@ async function disegnaConsigli() {
     <div class="filtri" style="margin:6px 0"><span class="meta">Conta da:</span>
       ${[["mercato", "ultima ricerca di mercato"], ["semi", "ultima ricerca semi manuale"], ["7", "ultimi 7 giorni"]].map(([k, t]) => `<button class="b ${subitoDal === k ? "p" : ""}" data-subito-dal="${k}">${t}</button>`).join("")}</div>
     <div style="overflow-x:auto"><table><thead><tr><th>Componente</th><th>Ricerca salvata su Subito</th><th>Da</th><th style="text-align:right">Nuovi annunci</th><th></th><th></th></tr></thead><tbody>
-    ${perGruppo(ricerche).map(([g, l]) => `<tr><td colspan="6" class="meta"><b>${esc(g)}</b></td></tr>` + l.map((r) => {
+    ${perGruppo(ricerche).map(([g, l]) => `<tr><td colspan="6"><span class="gruppo-tit">${esc(nomeGruppo(g))}</span></td></tr>` + l.map((r) => {
       const x = righe.find((y) => y.r === r);
       const senza = !x.ricercheSubito.length;
       return `<tr style="${x.pausa ? "opacity:.5" : ""}"><td>${esc(r.nome)}${x.pausa ? " 🚫" : ""}</td>
@@ -1620,7 +1653,8 @@ async function mostraMercato() {
       <button class="b" id="mkVecchi">Seleziona quelli non controllati da 30 giorni</button>
     </div>
     <div class="azioni" style="margin-bottom:8px"><span class="meta">Categoria intera (ritocca per togliere):</span>
-      ${perGruppo(ricerche).map(([g, l]) => `<button class="b" data-mk-cat="${l.map((r) => r.id).join(",")}">☑️ ${esc(g)}</button>`).join("")}
+      ${perGruppo(ricerche).map(([g, l]) => `<button class="b" data-mk-cat="${l.map((r) => r.id).join(",")}">☑️ ${esc(nomeGruppo(g))}</button>`
+        + sottogruppi(l).map(([n, ll]) => `<button class="b" data-mk-cat="${ll.map((r) => r.id).join(",")}">☑️ ${esc(n)}</button>`).join("")).join("")}
       <button class="b p" id="mkInRicerche">📥 Aggiorna prezzi in Ricerche (selezionati)</button>
       <button class="b p" id="mkRifAuto">🎯 Imposta riferimento automatico (selezionati)</button>
     </div>
@@ -1850,7 +1884,7 @@ async function ricaricaPrezzi() {
     db.from("ricerche").select("*").order("categoria").order("nome"),
     db.from("modelli").select("*").order("categoria").order("valore_usato", { ascending: false }),
   ]);
-  if (r) ricerche = ordinaRicerche(r);
+  if (r) ricerche = ordinaRicerche(soloAttive(r));
   if (m) modelli = m;
   await Promise.all([mostraMercato(), mostraRicerche(), mostraBuilder()]);
 }
@@ -1917,7 +1951,7 @@ async function mostraRicerche() {
       db.from("ricerche").select("*").order("categoria").order("nome"),
       db.from("impostazioni").select("*").eq("id", 1).maybeSingle(),
     ]);
-    if (r) ricerche = ordinaRicerche(r);
+    if (r) ricerche = ordinaRicerche(soloAttive(r));
     if (i) impostazioni = i;
     mostraRicerche();
   };
