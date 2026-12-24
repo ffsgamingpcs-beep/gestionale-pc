@@ -1309,6 +1309,14 @@ function mostraCerca() {
       disegnaStorico();
     });
   }
+  metteInLista = (lista3) => {
+    lista = lista3.slice(0, MAX_COMPONENTI_RICERCA).map((r) => ({ ricercaId: r.id, p: salvati[r.id] ?? {
+      parole: alternative(r.query).join(" | "), escludi: (r.escludi ?? []).join(", "), min: minRicerca(r), max: maxRicerca(r),
+      zona: "veneto/verona", ordine: "priceasc", consegna: "tutti", note: "", siti: "subito,facebook,vinted,ebay" } }));
+    salvaLista(); disegnaLista(); aggiorna();
+    $("#csEsito").textContent = `In lista: ${lista3.map((r) => r.nome).join(", ")}. Premi "Chiedi a Claude" e/o "Cerca su eBay ora".`;
+    $("#csLista").scrollIntoView({ behavior: "smooth", block: "center" });
+  };
   disegnaLista();
   compila();
   disegnaStorico();
@@ -1316,6 +1324,7 @@ function mostraCerca() {
 }
 
 // ------------------------------------------------------------ cosa cercare (ricerca semi manuale)
+let metteInLista = null; // impostata da mostraCerca: sostituisce la lista della richiesta con questi componenti
 // Per ogni componente: quando l'hai cercato l'ultima volta qui (storico) e se serve per le tue build.
 // Priorità: prima i pezzi "da cercare" nelle build predefinite (100 punti per build), poi chi non è mai stato
 // cercato (60) o è stato cercato da più tempo (2 punti al giorno, fino a 30 giorni). I componenti in pausa 🚫 vanno in fondo.
@@ -1341,19 +1350,20 @@ async function disegnaConsigli() {
     const motivi = [build ? `serve in ${build} build` : "", giorni == null ? "mai cercato" : giorni === 0 ? "cercato oggi" : `cercato ${giorni} ${giorni === 1 ? "giorno" : "giorni"} fa`].filter(Boolean);
     return { r, giorni, build, pausa, punti, motivi };
   });
-  const consigliati = righe.filter((x) => !x.pausa && (x.build || x.giorni == null || x.giorni >= 7)).sort((a, b) => b.punti - a.punti).slice(0, 5);
+  const consigliati = righe.filter((x) => !x.pausa && (x.build || x.giorni == null || x.giorni >= 7)).sort((a, b) => b.punti - a.punti).slice(0, MAX_COMPONENTI_RICERCA);
   const colore = (g) => g == null || g > 21 ? "var(--ko)" : g >= 7 ? "var(--warn)" : "var(--ok)";
   const barra = (g) => `<div style="background:var(--bd);border-radius:4px;height:8px;width:120px" title="${g == null ? "mai cercato" : g + " giorni fa"}">
     <div style="height:8px;border-radius:4px;background:${colore(g)};width:${g == null ? 100 : Math.max(6, Math.min(g, 30) / 30 * 100)}%"></div></div>`;
   box.innerHTML = `<h2 class="sez" style="margin-top:0">📊 Cosa cercare</h2>
     ${error ? `<div class="err">${esc(error.message)}</div>` : ""}
-    <p class="meta">Prima i pezzi che mancano alle tue build predefinite, poi quelli mai cercati qui o cercati da più tempo. I componenti in pausa 🚫 non vengono consigliati.</p>
+    <p class="meta">Ogni volta ti consiglia 3 componenti, quanti ne entrano in una richiesta: prima i pezzi che mancano alle tue build predefinite, poi quelli mai cercati qui o cercati da più tempo. I componenti in pausa 🚫 non vengono consigliati; quelli cercati negli ultimi 7 giorni solo se servono a una build.</p>
     ${consigliati.length ? `<div style="display:flex;flex-direction:column;gap:6px;margin:8px 0">${consigliati.map((x, i) => `
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <b style="min-width:20px">${i + 1}.</b> <span style="min-width:180px">${esc(x.r.nome)}</span>
         <span class="meta" style="flex:1;min-width:160px">${esc(x.motivi.join(" · "))}</span>
-        <button class="b p" data-prepara="${x.r.id}">Prepara la ricerca</button>
-      </div>`).join("")}</div>` : `<p class="pos">Niente di urgente: hai cercato tutto negli ultimi 7 giorni.</p>`}
+        <button class="b" data-prepara="${x.r.id}">Prepara solo questo</button>
+      </div>`).join("")}</div>
+      <button class="b p" id="csConsigliTutti">➕ Metti questi ${consigliati.length} nella richiesta</button>` : `<p class="pos">Niente di urgente: hai cercato tutto negli ultimi 7 giorni.</p>`}
     <details style="margin-top:6px"><summary class="meta">Tutti i componenti (${righe.length}) · ultima ricerca semi manuale</summary>
       <div style="overflow-x:auto"><table><thead><tr><th>Componente</th><th>Ultima ricerca</th><th></th><th>Volte</th><th>Build</th><th></th></tr></thead><tbody>
       ${perGruppo(righe.map((x) => x.r)).map(([g, lista]) => `<tr><td colspan="6" class="meta"><b>${esc(g)}</b></td></tr>` + lista.map((r) => {
@@ -1364,6 +1374,7 @@ async function disegnaConsigli() {
       }).join("")).join("")}
       </tbody></table></div>
     </details>`;
+  if ($("#csConsigliTutti")) $("#csConsigliTutti").onclick = () => metteInLista?.(consigliati.map((x) => x.r));
   box.querySelectorAll("[data-prepara]").forEach((b) => b.onclick = () => {
     const sel = $("#csRicerca");
     sel.value = b.dataset.prepara;
