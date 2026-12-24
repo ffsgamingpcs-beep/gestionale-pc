@@ -49,7 +49,7 @@
   .kpi span { color:var(--mut); font-size:13px; }
   .stato-comprato { border-left:4px solid var(--ok); }
   .stato-interessante { border-left:4px solid var(--warn); }
-  .stato-scartato { opacity:.55; }
+  .stato-scartato:not(.contattato) { opacity:.55; }
   h2.sez { font-size:15px; margin:22px 0 4px; }
   .build h3 { margin:0; font-size:16px; }
   .build table { border:0; margin-top:8px; }
@@ -174,6 +174,8 @@ let filtroFonte = ""; // store scelto in Offerte ("" = tutti)
 // Offerte: età massima per sfogliare (solo in questo browser; vuoto = nessun limite). Non cambia cosa salva il server.
 let giorniVista = localStorage.getItem("offerteGiorniMax") ?? "60";
 // Offerte: aste mostrate in tutte le sezioni (sì/no) e solo quelle che finiscono entro N ore (vuoto = tutte). Salvato nel browser.
+// Da valutare: nasconde gli annunci ⭐ interessanti (preferiti), salvato nel browser
+let nascondiPreferiti = localStorage.getItem("offerteNascondiPreferiti") === "1";
 let mostraAste = localStorage.getItem("offerteAste") !== "off";
 let oreAste = localStorage.getItem("offerteOreAste") ?? "";
 let pannelloEbayAperto = false;
@@ -245,11 +247,7 @@ async function mostraOfferte() {
   if (filtroStato === "attivi") q = q.in("stato", ["nuovo", "interessante"]);
   else if (filtroStato === "contattati") q = q.not("contattato_il", "is", null);
   else if (filtroStato !== "tutti") q = q.eq("stato", filtroStato);
-  const dal = new Date(Date.now() - 6 * 864e5); dal.setHours(0, 0, 0, 0);
-  const [{ data: annunci, error }, { data: avvisi }] = await Promise.all([
-    q,
-    db.from("annunci").select("titolo, ricerca_id, trovato_il").eq("tipo", AVVISO).gte("trovato_il", dal.toISOString()),
-  ]);
+  const { data: annunci, error } = await q;
   const nomeRicerca = Object.fromEntries(ricerche.map((r) => [r.id, r.nome]));
   const rif = Object.fromEntries(ricerche.map((r) => [r.id, Number(r.prezzo_rif)]));
   // sopra il massimo consigliato per comprare: si può ancora trattare, proponendo il massimo
@@ -271,7 +269,8 @@ async function mostraOfferte() {
   const astaFinita = (a) => a.scade_il && new Date(a.scade_il) < Date.now();
   const astaFuoriTempo = (a) => oreAste && (!a.scade_il || new Date(a.scade_il) - Date.now() > Number(oreAste) * 36e5);
   const astaVisibile = (a) => !eAsta(a) || ((mostraAste || vistaOfferte === "aste") && !astaFinita(a) && !astaFuoriTempo(a));
-  const visibiliTutti = senzaSpenti.filter((a) => !troppoVecchio(a) && astaVisibile(a));
+  const visibiliTutti = senzaSpenti.filter((a) => !troppoVecchio(a) && astaVisibile(a)
+    && !(filtroStato === "attivi" && nascondiPreferiti && (a.stato === "interessante" || a.contattato_il)));
   // il filtro per componente si applica qui; i bundle contano per ogni pezzo riconosciuto
   const diComponente = (a, id) => String(a.ricerca_id) === String(id) || (a.bundle && (a.bundle_pezzi ?? []).some((p) => String(p.ricerca_id) === String(id)));
   const delComponente = filtroRicerche.length ? visibiliTutti.filter((a) => filtroRicerche.some((id) => diComponente(a, id))) : visibiliTutti;
@@ -309,6 +308,8 @@ async function mostraOfferte() {
     <div class="filtri">
       ${[["attivi", "🆕 Da valutare"], ["interessante", "⭐ Interessanti"], ["contattati", "📞 Contattati"], ["comprato", "✅ Comprati"], ["scartato", "✕ Scartati"], ["tutti", "Tutti"]]
         .map(([v, t]) => `<button class="b ${v === filtroStato ? "p" : ""}" data-stato-filtro="${v}">${t}</button>`).join("")}
+      ${filtroStato === "attivi" ? `<label style="margin-left:8px"><input type="checkbox" id="nascondiPreferiti" ${nascondiPreferiti ? "checked" : ""}> Nascondi i ⭐ preferiti</label>` : ""}
+      ${filtroStato === "scartato" ? `<span class="meta" style="margin-left:8px">Gli scartati si eliminano da soli 24 ore dopo lo scarto: fino ad allora puoi ripristinarli.</span>` : ""}
     </div>
     <div class="filtri">
       <details id="menuComponenti" class="card" style="margin:0;padding:6px 10px;flex:1;min-width:260px" ${menuComponentiAperto ? "open" : ""}>
@@ -347,7 +348,7 @@ async function mostraOfferte() {
     ${error ? `<div class="card err">${esc(error.message)}</div>` : ""}
     ${!lista.length ? `<div class="card vuoto">${vistaOfferte === "aste" ? "Nessuna asta in corso tra le offerte trovate." : `Nessun prodotto per ora. Usa la pagina "Ricerca semi manuale": i prodotti trovati compaiono qui.`}</div>` : ""}
     ${lista.map((a) => `
-      <div class="card stato-${a.stato}">
+      <div class="card stato-${a.stato}${a.contattato_il ? " contattato" : ""}">
         <div class="riga">
           <div class="info">
             <a class="titolo" href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.titolo)}</a>
@@ -383,6 +384,9 @@ async function mostraOfferte() {
       </div>`).join("")}`;
   el.querySelectorAll("[data-stato-filtro]").forEach((b) => b.onclick = () => { filtroStato = b.dataset.statoFiltro; mostraOfferte(); });
   $("#menuComponenti").ontoggle = (e) => (menuComponentiAperto = e.target.open);
+  if ($("#nascondiPreferiti")) $("#nascondiPreferiti").onchange = (e) => {
+    nascondiPreferiti = e.target.checked; localStorage.setItem("offerteNascondiPreferiti", nascondiPreferiti ? "1" : "0"); mostraOfferte();
+  };
   $("#tastoAste").onclick = () => { mostraAste = !mostraAste; localStorage.setItem("offerteAste", mostraAste ? "on" : "off"); mostraOfferte(); };
   $("#oreAste").onchange = (e) => {
     const v = e.target.value.trim();
@@ -419,7 +423,34 @@ async function mostraOfferte() {
   el.querySelectorAll("[data-ebay]").forEach((c) => c.onchange = () => salvaEbay([Number(c.dataset.ebay)], c.checked));
   el.querySelectorAll("[data-ebay-tutti]").forEach((b) => b.onclick = () => salvaEbay(ricerche.map((r) => r.id), b.dataset.ebayTutti === "1"));
   el.querySelectorAll('[data-cat="ebay"]').forEach((c) => c.onchange = () => salvaEbay(idsCategoria(c), c.checked));
-  el.insertAdjacentHTML("beforeend", tabellaAvvisi(avvisi ?? []));
+  // Migliori occasioni per componente (sostituisce il vecchio riquadro degli avvisi email di Subito):
+  // offerte a prezzo fisso da valutare, con gli stessi filtri di età, store ed eBay spento di questa pagina
+  const occ = {};
+  for (const a of visibiliTutti) {
+    if (a.bundle || eAsta(a) || a.totale == null || !a.ricerca_id || !["nuovo", "interessante"].includes(a.stato)) continue;
+    if (filtroFonte && a.fonte !== filtroFonte) continue;
+    const o = (occ[a.ricerca_id] ??= { n: 0, sotto: 0, best: null });
+    o.n++;
+    if (maxDi[a.ricerca_id] > 0 && Number(a.totale) <= maxDi[a.ricerca_id]) o.sotto++;
+    if (!o.best || Number(a.totale) < Number(o.best.totale)) o.best = a;
+  }
+  const righeOcc = Object.entries(occ).map(([id, o]) => ({ id, ...o, sc: sconto(o.best) }))
+    .sort((a, b) => (b.sotto > 0) - (a.sotto > 0) || (b.sc ?? -999) - (a.sc ?? -999));
+  el.insertAdjacentHTML("beforeend", `<h2 class="sez">🏆 Migliori occasioni per componente</h2>
+    <p class="meta">Per ogni componente: quante offerte a prezzo fisso da valutare ci sono, quante sono entro il massimo consigliato per comprare, e la più economica (spedizione inclusa) con lo sconto sul riferimento. Tocca una riga per vedere solo le offerte di quel componente.${filtroStato !== "attivi" && filtroStato !== "tutti" ? " Si aggiorna con lo stato scelto: guarda \"🆕 Da valutare\" per il quadro completo." : ""}</p>
+    ${!righeOcc.length ? `<div class="card vuoto">Nessuna offerta da valutare con i filtri attuali.</div>` : `<div style="overflow-x:auto"><table>
+      <tr><th>Componente</th><th style="text-align:right">Da valutare</th><th style="text-align:right">Entro il massimo</th><th style="text-align:right">Più economica</th><th style="text-align:right">Sconto sul rif.</th><th></th></tr>
+      ${righeOcc.map((x) => `<tr data-occ="${x.id}" style="cursor:pointer">
+        <td>${esc(nomeRicerca[x.id] ?? "?")}</td><td style="text-align:right">${x.n}</td>
+        <td style="text-align:right">${x.sotto ? `<b class="pos">${x.sotto}</b>` : "·"}</td>
+        <td style="text-align:right"><b>${euro(x.best.totale)}</b> <span class="meta">${esc(FONTI[x.best.fonte] ?? x.best.fonte)}</span></td>
+        <td style="text-align:right" class="${(x.sc ?? 0) > 0 ? "pos" : ""}">${x.sc != null ? `${x.sc > 0 ? "−" : "+"}${Math.abs(Math.round(x.sc))}%` : ""}</td>
+        <td><a class="b" style="text-decoration:none" target="_blank" rel="noopener" href="${esc(x.best.url)}">Apri ↗️</a></td></tr>`).join("")}
+    </table></div>`}`);
+  el.querySelectorAll("[data-occ]").forEach((tr) => tr.onclick = (e) => {
+    if (e.target.closest("a")) return;
+    filtroRicerche = [tr.dataset.occ]; mostraOfferte(); window.scrollTo({ top: 0, behavior: "smooth" });
+  });
   // Contattato: segna data e ora e lo mette tra gli interessanti (se era da valutare); si toglie con un altro tocco
   el.querySelectorAll(".azioni [data-contatto]").forEach((b) => b.onclick = async () => {
     const box = b.parentElement;
@@ -439,29 +470,6 @@ async function mostraOfferte() {
 }
 
 // Conteggio giornaliero dei nuovi annunci segnalati dalle email di Subito, per ricerca salvata su Subito
-function tabellaAvvisi(avvisi) {
-  const giorni = [...Array(7)].map((_, i) => { const d = new Date(Date.now() - (6 - i) * 864e5); return d.toLocaleDateString("sv-SE"); });
-  const righe = {};
-  for (const a of avvisi) {
-    const m = /^(\d+)\s+nuov[oi] annunc[io].*?"(.+)"/i.exec(a.titolo ?? "");
-    if (!m) continue;
-    const nome = m[2].toLowerCase();
-    const giorno = new Date(a.trovato_il).toLocaleDateString("sv-SE");
-    righe[nome] ??= {};
-    righe[nome][giorno] = (righe[nome][giorno] ?? 0) + Number(m[1]);
-  }
-  const nomi = Object.keys(righe).sort();
-  const etichetta = (g) => new Date(g + "T12:00").toLocaleDateString("it-IT", { weekday: "short", day: "numeric" });
-  return `<h2 class="sez">📊 Avvisi di Subito: nuovi annunci al giorno</h2>
-    <p class="meta">Quanti annunci nuovi ti ha segnalato Subito via email per ogni tua ricerca salvata, negli ultimi 7 giorni. Non sono tutti gli annunci online, solo quelli nuovi delle email. Le email sembrano fermarsi a 10, quindi 10 può voler dire anche di più.</p>
-    ${!nomi.length ? `<div class="card vuoto">Nessun avviso di Subito negli ultimi 7 giorni.</div>` : `
-    <table>
-      <tr><th>Ricerca su Subito</th>${giorni.map((g) => `<th style="text-align:right">${etichetta(g)}</th>`).join("")}<th style="text-align:right">Totale</th></tr>
-      ${nomi.map((n) => `<tr><td>${esc(n)}</td>${giorni.map((g) => `<td style="text-align:right">${righe[n][g] ?? "·"}</td>`).join("")}
-        <td style="text-align:right"><b>${Object.values(righe[n]).reduce((t, x) => t + x, 0)}</b></td></tr>`).join("")}
-    </table>`}`;
-}
-
 async function cambiaStato(fonte, id, stato, annuncio) {
   if (stato === "comprato") {
     const prezzo = prompt("Quanto l'hai pagato in totale (spedizione inclusa)?", annuncio.totale);
