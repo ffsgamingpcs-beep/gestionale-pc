@@ -160,7 +160,8 @@ const opzioniRicerche = (scelta, etichetta = (r) => r.nome) => perGruppo(ricerch
 let modelli = [];
 let impostazioni = { budget_mensile: 1000, ricarico_pc_percento: 10, margine_minimo: 150 };
 let filtroStato = "attivi";
-let filtroRicerca = "";
+let filtroRicerche = []; // componenti scelti in Offerte (vuoto = tutti)
+let menuComponentiAperto = false;
 let vistaOfferte = "convenienti";
 let filtroFonte = ""; // store scelto in Offerte ("" = tutti)
 let mostraVecchi = false; // Offerte: mostra anche gli annunci pubblicati da più dei giorni massimi
@@ -257,7 +258,7 @@ async function mostraOfferte() {
   const visibiliTutti = mostraVecchi ? senzaSpenti : senzaSpenti.filter((a) => !troppoVecchio(a));
   // il filtro per componente si applica qui; i bundle contano per ogni pezzo riconosciuto
   const diComponente = (a, id) => String(a.ricerca_id) === String(id) || (a.bundle && (a.bundle_pezzi ?? []).some((p) => String(p.ricerca_id) === String(id)));
-  const delComponente = filtroRicerca ? visibiliTutti.filter((a) => diComponente(a, filtroRicerca)) : visibiliTutti;
+  const delComponente = filtroRicerche.length ? visibiliTutti.filter((a) => filtroRicerche.some((id) => diComponente(a, id))) : visibiliTutti;
   const visibili = filtroFonte ? delComponente.filter((a) => a.fonte === filtroFonte) : delComponente;
   // i bundle (più pezzi nello stesso annuncio) hanno una sezione tutta loro
   const tutti = visibili.filter((a) => !a.bundle);
@@ -283,12 +284,18 @@ async function mostraOfferte() {
   const el = $("#tab-offerte");
   el.innerHTML = `
     <div class="filtri">
-      <select id="filtroStato">
-        ${[["attivi", "Da valutare"], ["interessante", "Interessanti"], ["contattati", "📞 Contattati"], ["comprato", "Comprati"], ["scartato", "Scartati"], ["tutti", "Tutti"]]
-          .map(([v, t]) => `<option value="${v}" ${v === filtroStato ? "selected" : ""}>${t}</option>`).join("")}
-      </select>
-      <select id="filtroRicerca" style="max-width:100%"><option value="">Tutti i componenti (${baseConteggio.length})</option>
-        ${opzioniRicerche(filtroRicerca, (r) => `${r.nome} (${contaPer(r.id)})${r.mercato_attivo === false ? " 🚫 escluso ricerca mercato" : ""}`)}</select>
+      ${[["attivi", "🆕 Da valutare"], ["interessante", "⭐ Interessanti"], ["contattati", "📞 Contattati"], ["comprato", "✅ Comprati"], ["scartato", "✕ Scartati"], ["tutti", "Tutti"]]
+        .map(([v, t]) => `<button class="b ${v === filtroStato ? "p" : ""}" data-stato-filtro="${v}">${t}</button>`).join("")}
+    </div>
+    <div class="filtri">
+      <details id="menuComponenti" class="card" style="margin:0;padding:6px 10px;flex:1;min-width:260px" ${menuComponentiAperto ? "open" : ""}>
+        <summary><b>Componenti:</b> ${filtroRicerche.length ? esc(filtroRicerche.map((id) => ricerche.find((r) => String(r.id) === String(id))?.nome ?? "?").join(", ")) : `tutti (${baseConteggio.length})`}</summary>
+        <div class="azioni" style="margin:6px 0"><button class="b" data-comp-tutti>Tutti</button><span class="meta">Spunta uno o più componenti.</span></div>
+        <div style="columns:240px;column-gap:16px">
+          ${perGruppo(ricerche).map(([g, l]) => `<div style="break-inside:avoid;margin-bottom:8px"><div class="meta"><b>${esc(g)}</b></div>
+            ${l.map((r) => `<label style="display:block"><input type="checkbox" data-comp="${r.id}" ${filtroRicerche.includes(String(r.id)) ? "checked" : ""}> ${esc(r.nome)} <span class="meta">(${contaPer(r.id)})${r.mercato_attivo === false ? " 🚫" : ""}</span></label>`).join("")}</div>`).join("")}
+        </div>
+      </details>
     </div>
     <details class="card" id="pannelloEbay">
       <summary><b>⚙️ Componenti su eBay</b> <span class="meta">(${ricerche.length - ebaySpento.size} di ${ricerche.length} attivi)</span></summary>
@@ -354,7 +361,8 @@ async function mostraOfferte() {
           ${a.stato !== "nuovo" ? `<button class="b" data-az="nuovo">↺ Rimetti da valutare</button>` : ""}
         </div>
       </div>`).join("")}`;
-  $("#filtroStato").onchange = (e) => { filtroStato = e.target.value; mostraOfferte(); };
+  el.querySelectorAll("[data-stato-filtro]").forEach((b) => b.onclick = () => { filtroStato = b.dataset.statoFiltro; mostraOfferte(); });
+  $("#menuComponenti").ontoggle = (e) => (menuComponentiAperto = e.target.open);
   $("#etaMaxAnnunci").onchange = async (e) => {
     const v = Number(e.target.value);
     if (!(Number.isInteger(v) && v >= 1 && v <= 3650)) return alert("Scrivi un numero di giorni tra 1 e 3650.");
@@ -364,7 +372,11 @@ async function mostraOfferte() {
     mostraOfferte();
   };
   if ($("#mostraVecchi")) $("#mostraVecchi").onchange = (e) => { mostraVecchi = e.target.checked; mostraOfferte(); };
-  $("#filtroRicerca").onchange = (e) => { filtroRicerca = e.target.value; mostraOfferte(); };
+  el.querySelectorAll("[data-comp]").forEach((c) => c.onchange = () => {
+    filtroRicerche = [...el.querySelectorAll("[data-comp]:checked")].map((x) => x.dataset.comp);
+    mostraOfferte();
+  });
+  el.querySelector("[data-comp-tutti]").onclick = () => { filtroRicerche = []; mostraOfferte(); };
   el.querySelectorAll("[data-vista]").forEach((b) => b.onclick = () => { vistaOfferte = b.dataset.vista; mostraOfferte(); });
   el.querySelectorAll("[data-fonte-filtro]").forEach((b) => b.onclick = () => { filtroFonte = b.dataset.fonteFiltro; mostraOfferte(); });
   if (pannelloEbayAperto) $("#pannelloEbay").open = true;
@@ -378,11 +390,14 @@ async function mostraOfferte() {
   el.querySelectorAll("[data-ebay]").forEach((c) => c.onchange = () => salvaEbay([Number(c.dataset.ebay)], c.checked));
   el.querySelectorAll("[data-ebay-tutti]").forEach((b) => b.onclick = () => salvaEbay(ricerche.map((r) => r.id), b.dataset.ebayTutti === "1"));
   el.insertAdjacentHTML("beforeend", tabellaAvvisi(avvisi ?? []));
-  // Contattato: segna data e ora (non cambia lo stato), si toglie con un altro tocco
+  // Contattato: segna data e ora e lo mette tra gli interessanti (se era da valutare); si toglie con un altro tocco
   el.querySelectorAll(".azioni [data-contatto]").forEach((b) => b.onclick = async () => {
     const box = b.parentElement;
     b.disabled = true;
-    const { error } = await db.from("annunci").update({ contattato_il: b.dataset.contatto === "1" ? new Date().toISOString() : null })
+    const a = visibili.find((x) => x.fonte === box.dataset.fonte && x.id_esterno === box.dataset.id);
+    const contatto = b.dataset.contatto === "1";
+    const { error } = await db.from("annunci").update({ contattato_il: contatto ? new Date().toISOString() : null,
+      ...(contatto && ["nuovo", "scartato", null, undefined].includes(a?.stato) ? { stato: "interessante" } : {}) })
       .eq("fonte", box.dataset.fonte).eq("id_esterno", box.dataset.id);
     if (error) { b.disabled = false; return alert("Errore: " + error.message); }
     mostraOfferte();
