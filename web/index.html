@@ -166,6 +166,9 @@ let vistaOfferte = "convenienti";
 let filtroFonte = ""; // store scelto in Offerte ("" = tutti)
 // Offerte: età massima per sfogliare (solo in questo browser; vuoto = nessun limite). Non cambia cosa salva il server.
 let giorniVista = localStorage.getItem("offerteGiorniMax") ?? "60";
+// Offerte: aste mostrate in tutte le sezioni (sì/no) e solo quelle che finiscono entro N ore (vuoto = tutte). Salvato nel browser.
+let mostraAste = localStorage.getItem("offerteAste") !== "off";
+let oreAste = localStorage.getItem("offerteOreAste") ?? "";
 let pannelloEbayAperto = false;
 const eAsta = (a) => a.tipo === "asta";
 function quantoManca(t) {
@@ -257,7 +260,11 @@ async function mostraOfferte() {
   const troppoVecchio = (a) => giorniOnline(a) > etaMax;
   const senzaSpenti = (annunci ?? []).filter((a) => !(a.fonte === "ebay" && ebaySpento.has(a.ricerca_id)));
   const nascostiVecchi = senzaSpenti.filter(troppoVecchio).length;
-  const visibiliTutti = senzaSpenti.filter((a) => !troppoVecchio(a));
+  // Aste: nascoste ovunque se il tasto è spento (tranne nella sezione Aste); con le ore impostate solo quelle che finiscono entro quel tempo
+  const astaFinita = (a) => a.scade_il && new Date(a.scade_il) < Date.now();
+  const astaFuoriTempo = (a) => oreAste && (!a.scade_il || new Date(a.scade_il) - Date.now() > Number(oreAste) * 36e5);
+  const astaVisibile = (a) => !eAsta(a) || ((mostraAste || vistaOfferte === "aste") && !astaFinita(a) && !astaFuoriTempo(a));
+  const visibiliTutti = senzaSpenti.filter((a) => !troppoVecchio(a) && astaVisibile(a));
   // il filtro per componente si applica qui; i bundle contano per ogni pezzo riconosciuto
   const diComponente = (a, id) => String(a.ricerca_id) === String(id) || (a.bundle && (a.bundle_pezzi ?? []).some((p) => String(p.ricerca_id) === String(id)));
   const delComponente = filtroRicerche.length ? visibiliTutti.filter((a) => filtroRicerche.some((id) => diComponente(a, id))) : visibiliTutti;
@@ -267,7 +274,7 @@ async function mostraOfferte() {
   const bundle = visibili.filter((a) => a.bundle);
   const risparmioBundle = (a) => a.bundle_affidabile && a.bundle_rif_somma && a.totale != null ? Number(a.bundle_rif_somma) - Number(a.totale) : null;
   const VISTE = {
-    convenienti: ["💰 Più convenienti", tutti.filter((a) => !eAsta(a) && a.totale != null).sort((a, b) => (sconto(b) ?? -999) - (sconto(a) ?? -999))],
+    convenienti: ["💰 Più convenienti", tutti.filter((a) => a.totale != null).sort((a, b) => (sconto(b) ?? -999) - (sconto(a) ?? -999))],
     aste: ["🔨 Aste", tutti.filter((a) => eAsta(a) && !(a.scade_il && new Date(a.scade_il) < Date.now()))
       .sort((a, b) => (a.scade_il ? new Date(a.scade_il) : Infinity) - (b.scade_il ? new Date(b.scade_il) : Infinity))],
     bundle: ["📦 Bundle", [...bundle].sort((a, b) => (risparmioBundle(b) ?? -1e9) - (risparmioBundle(a) ?? -1e9))],
@@ -277,7 +284,7 @@ async function mostraOfferte() {
   // quanti annunci avrebbe ogni componente nella sezione aperta, con gli altri filtri attivi
   const inVista = (a) => vistaOfferte === "bundle" ? a.bundle
     : vistaOfferte === "aste" ? !a.bundle && eAsta(a) && !(a.scade_il && new Date(a.scade_il) < Date.now())
-    : vistaOfferte === "convenienti" ? !a.bundle && !eAsta(a) && a.totale != null : !a.bundle;
+    : vistaOfferte === "convenienti" ? !a.bundle && a.totale != null : !a.bundle;
   const baseConteggio = visibiliTutti.filter((a) => inVista(a) && (!filtroFonte || a.fonte === filtroFonte));
   // conteggio per store: sezione aperta e componente scelto, senza il filtro store
   const perStore = delComponente.filter(inVista);
@@ -288,6 +295,9 @@ async function mostraOfferte() {
     <div class="filtri card" style="margin:0 0 8px;padding:8px 12px">
       <label><b>📅 Annunci online da al massimo</b> <input type="number" id="giorniVista" min="1" max="3650" value="${esc(giorniVista)}" placeholder="tutti" style="width:70px"> giorni</label>
       <span class="meta">${nascostiVecchi ? `${nascostiVecchi} annunci più vecchi nascosti` : "nessun annuncio nascosto"} · lascia vuoto per vederli tutti</span>
+      <span style="flex-basis:100%;height:0"></span>
+      <button class="b ${mostraAste ? "p" : ""}" id="tastoAste">🔨 Aste ${mostraAste ? "visibili" : "nascoste"}</button>
+      <label>solo quelle che finiscono entro <input type="number" id="oreAste" min="1" max="720" value="${esc(oreAste)}" placeholder="tutte" style="width:64px"> ore</label>
     </div>
     <div class="filtri">
       ${[["attivi", "🆕 Da valutare"], ["interessante", "⭐ Interessanti"], ["contattati", "📞 Contattati"], ["comprato", "✅ Comprati"], ["scartato", "✕ Scartati"], ["tutti", "Tutti"]]
@@ -322,7 +332,7 @@ async function mostraOfferte() {
     </div>
 
     <p class="meta">${{
-      convenienti: "Offerte a prezzo fisso, dalla più conveniente: conta quanto costano sotto il prezzo di riferimento, spedizione inclusa. Le aste sono a parte, perché il prezzo può ancora salire.",
+      convenienti: "Offerte a prezzo fisso, dalla più conveniente: conta quanto costano sotto il prezzo di riferimento, spedizione inclusa. Le aste compaiono se il tasto 🔨 Aste è acceso, ma il loro prezzo può ancora salire.",
       aste: "Aste in corso, da quella che finisce prima. Il prezzo è l'offerta attuale e può ancora salire.",
       bundle: "Annunci con più componenti insieme (es. CPU + scheda madre + RAM), dal risparmio maggiore. Il risparmio sulla somma dei riferimenti si vede solo quando tutti i pezzi sono stati riconosciuti. Non entrano nelle altre sezioni né nelle medie dei prezzi.",
       tutte: "Tutti i prodotti trovati, dal più recente (i bundle sono nella loro sezione).",
@@ -366,6 +376,12 @@ async function mostraOfferte() {
       </div>`).join("")}`;
   el.querySelectorAll("[data-stato-filtro]").forEach((b) => b.onclick = () => { filtroStato = b.dataset.statoFiltro; mostraOfferte(); });
   $("#menuComponenti").ontoggle = (e) => (menuComponentiAperto = e.target.open);
+  $("#tastoAste").onclick = () => { mostraAste = !mostraAste; localStorage.setItem("offerteAste", mostraAste ? "on" : "off"); mostraOfferte(); };
+  $("#oreAste").onchange = (e) => {
+    const v = e.target.value.trim();
+    if (v && !(Number(v) > 0 && Number(v) <= 720)) return alert("Scrivi un numero di ore tra 1 e 720, oppure lascia vuoto.");
+    oreAste = v; localStorage.setItem("offerteOreAste", v); mostraOfferte();
+  };
   $("#giorniVista").onchange = (e) => {
     const v = e.target.value.trim();
     if (v && !(Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 3650)) return alert("Scrivi un numero di giorni tra 1 e 3650, oppure lascia vuoto.");
