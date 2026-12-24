@@ -1491,11 +1491,14 @@ function componentiDiRicercaSubito(nome) {
 async function disegnaConsigli() {
   const box = $("#csConsigli");
   if (!box) return;
-  const [{ data: avvisi, error }, { data: mercato }, { data: storico }] = await Promise.all([
+  const [{ data: avvisi, error }, { data: mercato }, { data: storico }, { data: salvateSubito }] = await Promise.all([
     db.from("annunci").select("titolo, ricerca_id, trovato_il").eq("tipo", AVVISO).order("trovato_il", { ascending: true }).limit(5000),
     db.from("analisi_prezzi").select("ricerca_id, creata_il").order("creata_il", { ascending: false }).limit(2000),
     db.from("storico_ricerche").select("creata_il, voci").order("creata_il", { ascending: false }).limit(500),
+    db.from("ricerche_subito").select("nome, ricerca_ids"),
   ]);
+  // Prima la tabella delle ricerche salvate su Subito (componenti coperti, sicuro), poi le parole del nome
+  const idsSalvata = Object.fromEntries((salvateSubito ?? []).map((x) => [String(x.nome).toLowerCase().trim(), (x.ricerca_ids ?? []).map(Number)]));
   const ultimoMercato = {}, ultimaSemi = {};
   for (const a of mercato ?? []) ultimoMercato[a.ricerca_id] ??= a.creata_il;
   for (const x of storico ?? []) for (const v of x.voci ?? []) if (v.ricerca_id != null) ultimaSemi[v.ricerca_id] ??= x.creata_il;
@@ -1506,7 +1509,9 @@ async function disegnaConsigli() {
   for (const a of avvisi ?? []) {
     const m = /^(\d+)\s+nuov[oi] annunc[io].*?"(.+)"/i.exec(a.titolo ?? "");
     if (!m) continue;
-    const comp = a.ricerca_id ? ricerche.filter((r) => r.id === a.ricerca_id) : componentiDiRicercaSubito(m[2]);
+    const daTabella = idsSalvata[m[2].toLowerCase().trim()];
+    const comp = a.ricerca_id ? ricerche.filter((r) => r.id === a.ricerca_id)
+      : daTabella?.length ? ricerche.filter((r) => daTabella.includes(r.id)) : componentiDiRicercaSubito(m[2]);
     if (!comp.length) nonCollegate.add(m[2].toLowerCase());
     email.push({ nome: m[2].toLowerCase(), n: Number(m[1]), quando: a.trovato_il, ids: comp.map((r) => r.id) });
   }
@@ -1913,16 +1918,19 @@ async function disegnaSubitoSalvate() {
   const ultimo = righe.reduce((m, x) => (!m || x.aggiornata_il > m ? x.aggiornata_il : m), null);
   let fuori = 0, senza = 0;
   const corpo = perGruppo(ricerche).map(([g, l]) => `<tr><td colspan="5"><span class="gruppo-tit">${esc(nomeGruppo(g))}</span></td></tr>` + l.map((r) => {
-    const mie = perComp(r.id), rif = Number(r.prezzo_rif);
+    const mie = perComp(r.id);
     if (!mie.length) { senza++; return `<tr><td>${esc(r.nome)}</td><td colspan="4"><span class="chip neg">⚠️ nessuna ricerca salvata</span></td></tr>`; }
     return mie.map((x, i) => {
+      // una ricerca che copre più componenti (es. "rx 9060 xt" = 8 e 16 GB) segue il riferimento più alto
+      const coperti = ricerche.filter((c) => (x.ricerca_ids ?? []).map(Number).includes(c.id));
+      const rif = Math.max(...coperti.map((c) => Number(c.prezzo_rif) || 0), Number(r.prezzo_rif) || 0);
       const diff = x.prezzo_max != null && rif > 0 ? Math.round((Number(x.prezzo_max) / rif - 1) * 100) : null;
       const lontano = diff != null && Math.abs(diff - OBIETTIVO_SUBITO_PCT) > 5;
       if (lontano) fuori++;
       return `<tr>${i === 0 ? `<td rowspan="${mie.length}">${esc(r.nome)}</td>` : ""}
         <td>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.nome)} ↗️</a>` : esc(x.nome)}${x.zona ? ` <span class="meta">${esc(x.zona)}</span>` : ""}</td>
         <td style="text-align:right">${x.prezzo_max != null ? euro(x.prezzo_max) : "<span class=meta>nessun massimo</span>"}</td>
-        <td style="text-align:right">${euro(rif)}</td>
+        <td style="text-align:right">${euro(rif)}${coperti.length > 1 && rif !== Number(r.prezzo_rif) ? `<div class="meta">della ${esc(coperti.find((c) => Number(c.prezzo_rif) === rif)?.nome ?? "")}</div>` : ""}</td>
         <td style="text-align:right">${diff == null ? "" : `<b class="${lontano ? "neg" : "pos"}">${diff > 0 ? "+" : ""}${diff}%</b>${lontano ? " ⚠️" : ""}`}</td></tr>`;
     }).join("");
   }).join("")).join("");
