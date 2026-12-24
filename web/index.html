@@ -164,7 +164,8 @@ let filtroRicerche = []; // componenti scelti in Offerte (vuoto = tutti)
 let menuComponentiAperto = false;
 let vistaOfferte = "convenienti";
 let filtroFonte = ""; // store scelto in Offerte ("" = tutti)
-let mostraVecchi = false; // Offerte: mostra anche gli annunci pubblicati da più dei giorni massimi
+// Offerte: età massima per sfogliare (solo in questo browser; vuoto = nessun limite). Non cambia cosa salva il server.
+let giorniVista = localStorage.getItem("offerteGiorniMax") ?? "60";
 let pannelloEbayAperto = false;
 const eAsta = (a) => a.tipo === "asta";
 function quantoManca(t) {
@@ -250,12 +251,13 @@ async function mostraOfferte() {
   const ebaySpento = new Set(ricerche.filter((r) => r.ebay_attivo === false).map((r) => r.id));
   // Età massima (impostazioni.annunci_eta_max_giorni, 60 di partenza): nasconde gli annunci pubblicati da troppo tempo,
   // mai quelli interessanti, contattati o comprati, né le aste o quelli senza data di pubblicazione
-  const etaMax = Number(impostazioni.annunci_eta_max_giorni ?? 60);
+  const etaMax = Number(giorniVista) || Infinity;
   const giorniOnline = (a) => a.pubblicato_il ? Math.floor((Date.now() - new Date(a.pubblicato_il)) / 864e5) : null;
-  const troppoVecchio = (a) => !eAsta(a) && giorniOnline(a) > etaMax && (a.stato ?? "nuovo") === "nuovo" && !a.contattato_il;
+  // vale per ogni sezione, stato e store; gli annunci senza data di pubblicazione restano visibili
+  const troppoVecchio = (a) => giorniOnline(a) > etaMax;
   const senzaSpenti = (annunci ?? []).filter((a) => !(a.fonte === "ebay" && ebaySpento.has(a.ricerca_id)));
   const nascostiVecchi = senzaSpenti.filter(troppoVecchio).length;
-  const visibiliTutti = mostraVecchi ? senzaSpenti : senzaSpenti.filter((a) => !troppoVecchio(a));
+  const visibiliTutti = senzaSpenti.filter((a) => !troppoVecchio(a));
   // il filtro per componente si applica qui; i bundle contano per ogni pezzo riconosciuto
   const diComponente = (a, id) => String(a.ricerca_id) === String(id) || (a.bundle && (a.bundle_pezzi ?? []).some((p) => String(p.ricerca_id) === String(id)));
   const delComponente = filtroRicerche.length ? visibiliTutti.filter((a) => filtroRicerche.some((id) => diComponente(a, id))) : visibiliTutti;
@@ -283,6 +285,10 @@ async function mostraOfferte() {
   const contaPer = (id) => baseConteggio.filter((a) => diComponente(a, id)).length;
   const el = $("#tab-offerte");
   el.innerHTML = `
+    <div class="filtri card" style="margin:0 0 8px;padding:8px 12px">
+      <label><b>📅 Annunci online da al massimo</b> <input type="number" id="giorniVista" min="1" max="3650" value="${esc(giorniVista)}" placeholder="tutti" style="width:70px"> giorni</label>
+      <span class="meta">${nascostiVecchi ? `${nascostiVecchi} annunci più vecchi nascosti` : "nessun annuncio nascosto"} · lascia vuoto per vederli tutti</span>
+    </div>
     <div class="filtri">
       ${[["attivi", "🆕 Da valutare"], ["interessante", "⭐ Interessanti"], ["contattati", "📞 Contattati"], ["comprato", "✅ Comprati"], ["scartato", "✕ Scartati"], ["tutti", "Tutti"]]
         .map(([v, t]) => `<button class="b ${v === filtroStato ? "p" : ""}" data-stato-filtro="${v}">${t}</button>`).join("")}
@@ -314,10 +320,7 @@ async function mostraOfferte() {
       <button class="b ${!filtroFonte ? "p" : ""}" data-fonte-filtro="">Tutti (${perStore.length})</button>
       ${Object.entries(FONTI).map(([f, nome]) => `<button class="b ${filtroFonte === f ? "p" : ""}" data-fonte-filtro="${f}" ${!contaStore(f) && filtroFonte !== f ? 'style="opacity:.5"' : ""}>${nome} (${contaStore(f)})</button>`).join("")}
     </div>
-    <div class="filtri">
-      <label class="meta">Nascondi gli annunci pubblicati da più di <input type="number" id="etaMaxAnnunci" min="1" max="3650" value="${etaMax}" style="width:64px"> giorni</label>
-      ${nascostiVecchi || mostraVecchi ? `<label class="meta"><input type="checkbox" id="mostraVecchi" ${mostraVecchi ? "checked" : ""}> mostrali lo stesso (${nascostiVecchi})</label>` : ""}
-    </div>
+
     <p class="meta">${{
       convenienti: "Offerte a prezzo fisso, dalla più conveniente: conta quanto costano sotto il prezzo di riferimento, spedizione inclusa. Le aste sono a parte, perché il prezzo può ancora salire.",
       aste: "Aste in corso, da quella che finisce prima. Il prezzo è l'offerta attuale e può ancora salire.",
@@ -363,15 +366,12 @@ async function mostraOfferte() {
       </div>`).join("")}`;
   el.querySelectorAll("[data-stato-filtro]").forEach((b) => b.onclick = () => { filtroStato = b.dataset.statoFiltro; mostraOfferte(); });
   $("#menuComponenti").ontoggle = (e) => (menuComponentiAperto = e.target.open);
-  $("#etaMaxAnnunci").onchange = async (e) => {
-    const v = Number(e.target.value);
-    if (!(Number.isInteger(v) && v >= 1 && v <= 3650)) return alert("Scrivi un numero di giorni tra 1 e 3650.");
-    const { error } = await db.from("impostazioni").update({ annunci_eta_max_giorni: v }).eq("id", 1);
-    if (error) return alert("Errore: " + error.message);
-    impostazioni.annunci_eta_max_giorni = v;
+  $("#giorniVista").onchange = (e) => {
+    const v = e.target.value.trim();
+    if (v && !(Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 3650)) return alert("Scrivi un numero di giorni tra 1 e 3650, oppure lascia vuoto.");
+    giorniVista = v; localStorage.setItem("offerteGiorniMax", v);
     mostraOfferte();
   };
-  if ($("#mostraVecchi")) $("#mostraVecchi").onchange = (e) => { mostraVecchi = e.target.checked; mostraOfferte(); };
   el.querySelectorAll("[data-comp]").forEach((c) => c.onchange = () => {
     filtroRicerche = [...el.querySelectorAll("[data-comp]:checked")].map((x) => x.dataset.comp);
     mostraOfferte();
@@ -1751,6 +1751,7 @@ async function mostraRicerche() {
   $("#tab-ricerche").innerHTML = `
     <div class="card filtri" style="margin-bottom:12px">
       <label>Prezzo max automatico: riferimento meno <input type="number" id="impSconto" value="${pct}" min="0" max="90" style="width:70px"> %</label>
+      <label>Non salvare annunci pubblicati da più di <input type="number" id="etaSalva" min="1" max="3650" value="${impostazioni.annunci_eta_max_giorni ?? 60}" style="width:64px"> giorni</label>
       <label>Scarta gli annunci sotto il <input type="number" id="scartaTutti" min="0" max="95" value="40" style="width:60px"> % del riferimento <button class="b" id="scartaTuttiOk">Applica a tutti</button></label>
       <label style="margin-left:auto"><input type="checkbox" id="impNotifiche" ${impostazioni.notifiche_app_attive ? "checked" : ""}> Notifiche Vinted / Facebook dal telefono</label>
     </div>
@@ -1820,6 +1821,14 @@ async function mostraRicerche() {
     if (error) alert("Errore: " + error.message);
     ricarica();
   });
+  // Età massima per salvare (eBay e ricerche di Claude): diversa dal filtro con cui sfogli Offerte
+  $("#etaSalva").onchange = async (e) => {
+    const v = Number(e.target.value);
+    if (!(Number.isInteger(v) && v >= 1 && v <= 3650)) return alert("Scrivi un numero di giorni tra 1 e 3650.");
+    const { error } = await db.from("impostazioni").update({ annunci_eta_max_giorni: v }).eq("id", 1);
+    if (error) return alert("Errore: " + error.message);
+    impostazioni.annunci_eta_max_giorni = v;
+  };
   // Soglia di scarto uguale per tutti i componenti (poi si può ritoccare riga per riga)
   $("#scartaTuttiOk").onclick = async () => {
     const v = Number($("#scartaTutti").value);
