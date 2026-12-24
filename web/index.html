@@ -155,6 +155,13 @@ const ordinaRicerche = (lista) => [...lista].sort((a, b) =>
   GRUPPI.indexOf(gruppoRicerca(a)) - GRUPPI.indexOf(gruppoRicerca(b)) || a.nome.localeCompare(b.nome, "it", { numeric: true }));
 // Raggruppa una lista già ordinata: [[gruppo, [ricerche…]], …]
 const perGruppo = (lista) => GRUPPI.map((g) => [g, lista.filter((r) => gruppoRicerca(r) === g)]).filter(([, l]) => l.length);
+// Casella "tutta la categoria" nei menu con più componenti: spuntata se lo sono tutti, a metà se solo alcuni
+const casellaCategoria = (tipo, g, l, acceso) => {
+  const on = l.filter(acceso).length;
+  return `<label style="display:block"><input type="checkbox" data-cat="${tipo}" data-ids="${l.map((r) => r.id).join(",")}" ${on === l.length ? "checked" : ""} ${on && on < l.length ? "data-parziale" : ""}> <b>${esc(g)}</b> <span class="meta">(tutta la categoria)</span></label>`;
+};
+const idsCategoria = (c) => c.dataset.ids.split(",").map(Number);
+const segnaParziali = (root) => root.querySelectorAll("[data-cat][data-parziale]").forEach((c) => (c.indeterminate = true));
 const opzioniRicerche = (scelta, etichetta = (r) => r.nome) => perGruppo(ricerche).map(([g, l]) =>
   `<optgroup label="${esc(g)}">${l.map((r) => `<option value="${r.id}" ${String(r.id) === String(scelta) ? "selected" : ""}>${esc(etichetta(r))}</option>`).join("")}</optgroup>`).join("");
 let modelli = [];
@@ -306,9 +313,9 @@ async function mostraOfferte() {
     <div class="filtri">
       <details id="menuComponenti" class="card" style="margin:0;padding:6px 10px;flex:1;min-width:260px" ${menuComponentiAperto ? "open" : ""}>
         <summary><b>Componenti:</b> ${filtroRicerche.length ? esc(filtroRicerche.map((id) => ricerche.find((r) => String(r.id) === String(id))?.nome ?? "?").join(", ")) : `tutti (${baseConteggio.length})`}</summary>
-        <div class="azioni" style="margin:6px 0"><button class="b" data-comp-tutti>Tutti</button><span class="meta">Spunta uno o più componenti.</span></div>
+        <div class="azioni" style="margin:6px 0"><button class="b" data-comp-tutti>Tutti</button><span class="meta">Spunta uno o più componenti, o una categoria intera.</span></div>
         <div style="columns:240px;column-gap:16px">
-          ${perGruppo(ricerche).map(([g, l]) => `<div style="break-inside:avoid;margin-bottom:8px"><div class="meta"><b>${esc(g)}</b></div>
+          ${perGruppo(ricerche).map(([g, l]) => `<div style="break-inside:avoid;margin-bottom:8px">${casellaCategoria("comp", g, l, (r) => filtroRicerche.includes(String(r.id)))}
             ${l.map((r) => `<label style="display:block"><input type="checkbox" data-comp="${r.id}" ${filtroRicerche.includes(String(r.id)) ? "checked" : ""}> ${esc(r.nome)} <span class="meta">(${contaPer(r.id)})${r.mercato_attivo === false ? " 🚫" : ""}</span></label>`).join("")}</div>`).join("")}
         </div>
       </details>
@@ -317,7 +324,7 @@ async function mostraOfferte() {
       <summary><b>⚙️ Componenti su eBay</b> <span class="meta">(${ricerche.length - ebaySpento.size} di ${ricerche.length} attivi)</span></summary>
       <p class="meta">Togli la spunta ai componenti per cui non vuoi più offerte e aste da eBay: il controllo automatico li salta e qui non vedi più i loro annunci eBay (restano salvati, se li riattivi tornano). Non cambia Subito né la ricerca di mercato.</p>
       <div class="azioni"><button class="b" data-ebay-tutti="1">Seleziona tutti</button><button class="b" data-ebay-tutti="0">Deseleziona tutti</button></div>
-      ${perGruppo(ricerche).map(([g, l]) => `<div style="margin-top:10px"><b>${esc(g)}</b></div>
+      ${perGruppo(ricerche).map(([g, l]) => `<div style="margin-top:10px">${casellaCategoria("ebay", g, l, (r) => r.ebay_attivo !== false)}</div>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 12px;margin-top:4px">
         ${l.map((r) => `<label><input type="checkbox" data-ebay="${r.id}" ${r.ebay_attivo !== false ? "checked" : ""}> ${esc(r.nome)}</label>`).join("")}
       </div>`).join("")}
@@ -393,6 +400,12 @@ async function mostraOfferte() {
     mostraOfferte();
   });
   el.querySelector("[data-comp-tutti]").onclick = () => { filtroRicerche = []; mostraOfferte(); };
+  el.querySelectorAll('[data-cat="comp"]').forEach((c) => c.onchange = () => {
+    const ids = idsCategoria(c).map(String);
+    filtroRicerche = c.checked ? [...new Set([...filtroRicerche, ...ids])] : filtroRicerche.filter((id) => !ids.includes(String(id)));
+    mostraOfferte();
+  });
+  segnaParziali(el);
   el.querySelectorAll("[data-vista]").forEach((b) => b.onclick = () => { vistaOfferte = b.dataset.vista; mostraOfferte(); });
   el.querySelectorAll("[data-fonte-filtro]").forEach((b) => b.onclick = () => { filtroFonte = b.dataset.fonteFiltro; mostraOfferte(); });
   if (pannelloEbayAperto) $("#pannelloEbay").open = true;
@@ -405,6 +418,7 @@ async function mostraOfferte() {
   };
   el.querySelectorAll("[data-ebay]").forEach((c) => c.onchange = () => salvaEbay([Number(c.dataset.ebay)], c.checked));
   el.querySelectorAll("[data-ebay-tutti]").forEach((b) => b.onclick = () => salvaEbay(ricerche.map((r) => r.id), b.dataset.ebayTutti === "1"));
+  el.querySelectorAll('[data-cat="ebay"]').forEach((c) => c.onchange = () => salvaEbay(idsCategoria(c), c.checked));
   el.insertAdjacentHTML("beforeend", tabellaAvvisi(avvisi ?? []));
   // Contattato: segna data e ora e lo mette tra gli interessanti (se era da valutare); si toglie con un altro tocco
   el.querySelectorAll(".azioni [data-contatto]").forEach((b) => b.onclick = async () => {
@@ -1088,7 +1102,7 @@ function linkDaUsare(p) {
 }
 
 // Quanti componenti al massimo in una sola richiesta a Claude (cambia qui se serve)
-const MAX_COMPONENTI_RICERCA = 3;
+const CONSIGLI_ALLA_VOLTA = 3; // "Cosa cercare" ne propone 3 alla volta; la richiesta non ha limite
 // Prezzo massimo automatico per cercare = riferimento + percentuale (0 = il riferimento stesso). Sopra il massimo consigliato
 // per comprare (prezzo max della ricerca) gli annunci sono "da trattare".
 // Prezzo minimo automatico: ricerche.scarta_sotto_pct del riferimento (40% di partenza, come la soglia di eBay sul server), toglie scatole, cavi e accessori in cima all'ordine per prezzo
@@ -1150,6 +1164,7 @@ function mostraCerca() {
           <option value="">— ricerca personalizzata —</option>
           ${opzioniRicerche("")}
         </select>
+        <button class="b" id="csAggiungi">➕ Aggiungi questo componente</button>
       </div>
       <div class="filtri">
         <span class="meta">Siti:</span>
@@ -1176,11 +1191,13 @@ function mostraCerca() {
         <span id="csApri"></span>
       </div>
       <div class="card" style="margin:10px 0 0;background:var(--bg2, transparent)">
-        <b>Componenti nella richiesta a Claude</b> <span class="meta">(massimo ${MAX_COMPONENTI_RICERCA})</span>
-        <p class="meta" style="margin:4px 0">Prepara un componente qui sopra e premi "➕ Aggiungi": poi scegline un altro. Se la lista è vuota, Claude cerca solo il componente qui sopra.</p>
+        <b>Componenti nella richiesta a Claude</b> <span class="meta">(nessun limite)</span>
+        <p class="meta" style="margin:4px 0">Scegli un componente in alto e premi "➕ Aggiungi questo componente" accanto al menu: poi scegline un altro. Oppure aggiungi una categoria intera (salta quelli in pausa 🚫 e quelli già in lista). Se la lista è vuota, Claude cerca solo il componente qui sopra.</p>
         <div id="csLista"></div>
         <div class="azioni" style="margin-top:6px">
-          <button class="b" id="csAggiungi">➕ Aggiungi questo componente</button>
+          <select id="csCategoria"><option value="">— categoria intera —</option>${perGruppo(ricerche).map(([g]) => `<option>${esc(g)}</option>`).join("")}</select>
+          <button class="b" id="csAggiungiCat">➕ Aggiungi categoria</button>
+          <button class="b" id="csSvuota">🗑️ Svuota lista</button>
           <button class="b p" id="csClaude">🤖 Chiedi a Claude</button>
           <button class="b" id="csEbayOra">🛒 Cerca su eBay ora</button>
           <span class="meta" id="csEsito"></span>
@@ -1206,8 +1223,6 @@ function mostraCerca() {
       const r = ricerche.find((x) => x.id === v.ricercaId);
       return `<span class="chip" style="margin:0 6px 6px 0;display:inline-block">${i + 1}. ${esc(r?.nome ?? v.p.parole)} · fino a ${esc(v.p.max || "?")} € <button class="b" data-togli="${i}" style="padding:0 6px;margin-left:4px">✕</button></span>`;
     }).join("") : `<span class="meta">Nessun componente in lista.</span>`;
-    $("#csAggiungi").disabled = lista.length >= MAX_COMPONENTI_RICERCA;
-    $("#csAggiungi").textContent = lista.length >= MAX_COMPONENTI_RICERCA ? `Lista piena (${MAX_COMPONENTI_RICERCA})` : "➕ Aggiungi questo componente";
     $("#csClaude").textContent = lista.length > 1 ? `🤖 Chiedi a Claude (${lista.length} componenti)` : "🤖 Chiedi a Claude";
     $("#csLista").querySelectorAll("[data-togli]").forEach((b) => b.onclick = () => { lista.splice(Number(b.dataset.togli), 1); salvaLista(); disegnaLista(); aggiorna(); });
   };
@@ -1250,7 +1265,6 @@ function mostraCerca() {
     const p = leggi(), r = ricercaScelta();
     if (!p.parole.trim()) return alert("Scrivi cosa cercare.");
     if (!p.siti) return alert("Scegli almeno un sito.");
-    if (lista.length >= MAX_COMPONENTI_RICERCA) return alert(`Al massimo ${MAX_COMPONENTI_RICERCA} componenti per richiesta.`);
     if (r && lista.some((v) => v.ricercaId === r.id)) return alert(`${r.nome} è già nella lista.`);
     lista.push({ ricercaId: r?.id ?? null, p }); salvaLista(); disegnaLista(); aggiorna();
   };
@@ -1270,10 +1284,19 @@ function mostraCerca() {
     window.open(CHAT_PROGETTO, "_blank", "noopener");
   };
   // eBay: ricerca completa dal server (funzione cerca-ebay del thread avvisi), un componente alla volta
+  $("#csAggiungiCat").onclick = () => {
+    const g = $("#csCategoria").value;
+    if (!g) return alert("Scegli una categoria.");
+    const l = ricerche.filter((r) => gruppoRicerca(r) === g && r.mercato_attivo !== false);
+    if (!l.length) return alert("In questa categoria sono tutti in pausa 🚫.");
+    metteInLista(l);
+  };
+  $("#csSvuota").onclick = () => { if (lista.length && confirm("Togliere tutti i componenti dalla lista?")) { lista = []; salvaLista(); disegnaLista(); aggiorna(); } };
   $("#csEbayOra").onclick = async (e) => {
     // Il pulsante è già la scelta di eBay: cerca tutti i componenti in lista (o quello qui sopra), qualunque sito avessero quando li hai aggiunti
     const voci = vociDaChiedere();
     if (voci.some((v) => !v.ricerca)) return alert("Su eBay si cerca solo per un componente del gestionale: sceglilo dal menu.");
+    if (voci.length > 10 && !confirm(`Cerco su eBay ${voci.length} componenti uno dopo l'altro: può volerci qualche minuto (fino a 1 minuto ciascuno). Continuo?`)) return;
     e.target.disabled = true;
     const righe = [], esiti = [];
     const storico = await salvaStorico("ebay", voci);
@@ -1344,12 +1367,14 @@ function mostraCerca() {
       disegnaStorico();
     });
   }
+  // aggiunge in fondo alla lista (senza doppioni) con i parametri salvati del componente o quelli di partenza
   metteInLista = (lista3) => {
-    lista = lista3.slice(0, MAX_COMPONENTI_RICERCA).map((r) => ({ ricercaId: r.id, p: salvati[r.id] ?? {
+    const nuovi = lista3.filter((r) => !lista.some((v) => v.ricercaId === r.id));
+    lista.push(...nuovi.map((r) => ({ ricercaId: r.id, p: salvati[r.id] ?? {
       parole: alternative(r.query).join(" | "), escludi: (r.escludi ?? []).join(", "), min: minRicerca(r), max: maxRicerca(r),
-      zona: "veneto/verona", ordine: "priceasc", consegna: "tutti", note: "", siti: "subito,facebook,vinted,ebay" } }));
+      zona: "veneto/verona", ordine: "priceasc", consegna: "tutti", note: "", siti: "subito,facebook,vinted,ebay" } })));
     salvaLista(); disegnaLista(); aggiorna();
-    $("#csEsito").textContent = `In lista: ${lista3.map((r) => r.nome).join(", ")}. Premi "Chiedi a Claude" e/o "Cerca su eBay ora".`;
+    $("#csEsito").textContent = nuovi.length ? `Aggiunti: ${nuovi.map((r) => r.nome).join(", ")} (${lista.length} in lista). Premi "Chiedi a Claude" e/o "Cerca su eBay ora".` : "Erano già tutti in lista.";
     $("#csLista").scrollIntoView({ behavior: "smooth", block: "center" });
   };
   disegnaLista();
@@ -1386,13 +1411,13 @@ async function disegnaConsigli() {
     const motivi = [build ? `serve in ${build} build` : "", giorni == null ? "mai cercato" : giorni === 0 ? "cercato oggi" : `cercato ${giorni} ${giorni === 1 ? "giorno" : "giorni"} fa`].filter(Boolean);
     return { r, giorni, build, pausa, punti, motivi };
   });
-  const consigliati = righe.filter((x) => !x.pausa && (x.build || x.giorni == null || x.giorni >= 7)).sort((a, b) => b.punti - a.punti).slice(0, MAX_COMPONENTI_RICERCA);
+  const consigliati = righe.filter((x) => !x.pausa && (x.build || x.giorni == null || x.giorni >= 7)).sort((a, b) => b.punti - a.punti).slice(0, CONSIGLI_ALLA_VOLTA);
   const colore = (g) => g == null || g > 21 ? "var(--ko)" : g >= 7 ? "var(--warn)" : "var(--ok)";
   const barra = (g) => `<div style="background:var(--bd);border-radius:4px;height:8px;width:120px" title="${g == null ? "mai cercato" : g + " giorni fa"}">
     <div style="height:8px;border-radius:4px;background:${colore(g)};width:${g == null ? 100 : Math.max(6, Math.min(g, 30) / 30 * 100)}%"></div></div>`;
   box.innerHTML = `<details id="csConsigliBox" ${consigliChiuso ? "" : "open"}><summary><h2 class="sez" style="margin-top:0;display:inline">📊 Cosa cercare</h2></summary>
     ${error ? `<div class="err">${esc(error.message)}</div>` : ""}
-    <p class="meta">Ogni volta ti consiglia 3 componenti, quanti ne entrano in una richiesta: prima i pezzi che mancano alle tue build predefinite, poi quelli mai cercati qui o cercati da più tempo. I componenti in pausa 🚫 non vengono consigliati; quelli cercati negli ultimi 7 giorni solo se servono a una build.</p>
+    <p class="meta">Ogni volta ti consiglia 3 componenti (il pulsante li aggiunge alla lista della richiesta): prima i pezzi che mancano alle tue build predefinite, poi quelli mai cercati qui o cercati da più tempo. I componenti in pausa 🚫 non vengono consigliati; quelli cercati negli ultimi 7 giorni solo se servono a una build.</p>
     ${consigliati.length ? `<div style="display:flex;flex-direction:column;gap:6px;margin:8px 0">${consigliati.map((x, i) => `
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
         <b style="min-width:20px">${i + 1}.</b> <span style="min-width:180px">${esc(x.r.nome)}</span>
@@ -1532,6 +1557,9 @@ async function mostraMercato() {
       <button class="b" id="mkTutti">Seleziona tutti</button>
       <button class="b" id="mkNessuno">Deseleziona tutti</button>
       <button class="b" id="mkVecchi">Seleziona quelli non controllati da 30 giorni</button>
+    </div>
+    <div class="azioni" style="margin-bottom:8px"><span class="meta">Categoria intera (ritocca per togliere):</span>
+      ${perGruppo(ricerche).map(([g, l]) => `<button class="b" data-mk-cat="${l.map((r) => r.id).join(",")}">☑️ ${esc(g)}</button>`).join("")}
       <button class="b p" id="mkInRicerche">📥 Aggiorna prezzi in Ricerche (selezionati)</button>
       <button class="b p" id="mkRifAuto">🎯 Imposta riferimento automatico (selezionati)</button>
     </div>
@@ -1569,6 +1597,11 @@ async function mostraMercato() {
     ${registroPrezzi()}`;
 
   const scelti = () => ricerche.filter((r) => { const c = el.querySelector(`[data-sel="${r.id}"]`); return c.checked && !c.disabled; });
+  el.querySelectorAll("[data-mk-cat]").forEach((b) => b.onclick = () => {
+    const caselle = b.dataset.mkCat.split(",").map((id) => el.querySelector(`[data-sel="${id}"]`)).filter((c) => c && !c.disabled);
+    const tutte = caselle.every((c) => c.checked);
+    caselle.forEach((c) => (c.checked = !tutte));
+  });
   $("#mkTutti").onclick = () => el.querySelectorAll("[data-sel]").forEach((c) => (c.checked = !c.disabled));
   $("#mkNessuno").onclick = () => el.querySelectorAll("[data-sel]").forEach((c) => (c.checked = false));
   el.querySelectorAll("[data-pausa]").forEach((b) => b.onclick = async () => {
@@ -1798,7 +1831,7 @@ async function mostraRicerche() {
       </div>
       <details id="pushComponenti"><summary class="meta">Componenti per cui ricevere notifiche (${ricerchePush().filter((r) => r.push_attivo !== false).length} di ${ricerchePush().length}; quelli in pausa 🚫 nella ricerca di mercato sono esclusi)</summary>
         <div class="azioni" style="margin:6px 0"><button class="b" data-push-tutti="1">Tutti</button><button class="b" data-push-tutti="0">Nessuno</button></div>
-        ${perGruppo(ricerchePush()).map(([g, l]) => `<div style="margin-top:6px"><b>${esc(g)}</b></div>
+        ${perGruppo(ricerchePush()).map(([g, l]) => `<div style="margin-top:6px">${casellaCategoria("push", g, l, (r) => r.push_attivo !== false)}</div>
           <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:2px 12px">
           ${l.map((r) => `<label><input type="checkbox" data-push-ric="${r.id}" ${r.push_attivo !== false ? "checked" : ""}> ${esc(r.nome)}</label>`).join("")}</div>`).join("")}
       </details>
@@ -1887,6 +1920,8 @@ async function mostraRicerche() {
     $("#pushComponenti").open = aperto;
   };
   document.querySelectorAll("#tab-ricerche [data-push-ric]").forEach((c) => c.onchange = () => salvaPushRic([Number(c.dataset.pushRic)], c.checked));
+  document.querySelectorAll('#tab-ricerche [data-cat="push"]').forEach((c) => c.onchange = () => salvaPushRic(idsCategoria(c), c.checked));
+  segnaParziali($("#tab-ricerche"));
   document.querySelectorAll("#tab-ricerche [data-push-tutti]").forEach((b) => b.onclick = () => salvaPushRic(ricerchePush().map((r) => r.id), b.dataset.pushTutti === "1"));
   // Un solo pulsante: attiva o disattiva le notifiche push di QUESTO dispositivo
   const pulsantePush = async () => {
