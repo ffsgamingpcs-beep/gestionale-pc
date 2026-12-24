@@ -71,13 +71,10 @@ Deno.serve(async (req) => {
   if (prova) {
     // { prova: true, super: true }: prova della super notifica (push che resta sullo schermo + ntfy con suoneria)
     if (corpo?.super) {
-      let ntfy: number | string = "canale non configurato";
+      let ntfy: string = "canale non configurato";
       if (s.ntfy_topic) {
-        const r = await fetch("https://ntfy.sh/", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ topic: s.ntfy_topic, priority: 5, tags: ["fire"], title: "PROVA super offerta -55%: 99 €", message: "Prova della suoneria per le super offerte del gestionale." }),
-        }).catch(() => null);
-        ntfy = r?.status ?? "errore di rete";
+        const { error } = await db.rpc("invia_ntfy", { titolo: "PROVA super offerta -55%: 99 €", messaggio: "Prova della suoneria per le super offerte del gestionale." });
+        ntfy = error ? error.message : "inviata";
       }
       const esito = await invia({ title: "🔥 PROVA super offerta -55%: 99 €", body: "Prova: questa notifica resta sullo schermo finché non la tocchi.", url: "./#offerte", tag: "prova-super", super: true });
       return risposta({ dispositivi: (iscrizioni ?? []).length, ...esito, ntfy });
@@ -157,21 +154,13 @@ Deno.serve(async (req) => {
   // ntfy (app Android scelta da Francesco per la suoneria tipo sveglia): canale segreto in segreti_interni 'ntfy_topic', priorità massima
   if (s.ntfy_topic) {
     for (const a of superOfferte as Record<string, unknown>[]) {
-      try {
-        const r = await fetch("https://ntfy.sh/", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            topic: s.ntfy_topic, priority: 5, tags: ["fire"],
-            title: `SUPER OFFERTA -${Math.round(Number(a.sconto_pct))}%: ${euro(a.totale)}`,
-            message: corto(String(a.titolo), 200), click: String(a.url || ""),
-          }),
-        });
-        if (r.ok) superInviate.ntfy++;
-        else superInviate.errori.push(`ntfy ${r.status}`);
-      } catch (e) {
-        superInviate.errori.push(`ntfy ${String(e).slice(0, 80)}`);
-      }
+      // dal database (pg_net): ntfy.sh risponde 429 agli IP condivisi delle Edge Functions
+      const { error } = await db.rpc("invia_ntfy", {
+        titolo: `SUPER OFFERTA -${Math.round(Number(a.sconto_pct))}%: ${euro(a.totale)}`,
+        messaggio: corto(String(a.titolo), 200), link: String(a.url || ""),
+      });
+      if (error) superInviate.errori.push(`ntfy ${error.message.slice(0, 80)}`);
+      else superInviate.ntfy++;
     }
   }
   if ((iscrizioni ?? []).length) {
