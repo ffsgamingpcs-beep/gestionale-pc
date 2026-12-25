@@ -298,6 +298,16 @@ const boxArea = (a) => {
   const z = BOX_AREA[areaAnnuncio(a.luogo)];
   return z ? `<span class="chip" style="margin-left:auto;align-self:center;background:${z[1]};border-color:${z[1]};color:#fff;font-weight:700">${z[0]}</span>` : "";
 };
+// Paesi europei fuori dall'Unione europea (unione doganale): al totale si possono aggiungere dogana e IVA
+const EXTRA_UE = { GB: "Regno Unito", UK: "Regno Unito", CH: "Svizzera", NO: "Norvegia", IS: "Islanda", LI: "Liechtenstein", RS: "Serbia", BA: "Bosnia",
+  ME: "Montenegro", MK: "Macedonia del Nord", AL: "Albania", XK: "Kosovo", MD: "Moldavia", UA: "Ucraina", BY: "Bielorussia", RU: "Russia", TR: "Turchia",
+  GI: "Gibilterra", JE: "Jersey", GG: "Guernsey", IM: "Isola di Man", AD: "Andorra", SM: "San Marino", VA: "Vaticano", MC: "Monaco" };
+const boxDogana = (a) => {
+  if (a.fonte === "subito" || a.fonte === "facebook") return "";
+  const sigla = /(?:^|,\s*)([A-Z]{2})\s*$/.exec(String(a.luogo ?? "").trim())?.[1];
+  const paese = EXTRA_UE[sigla];
+  return paese ? `<span class="chip att" style="align-self:center" title="Il venditore è fuori dall'Unione europea: all'arrivo si possono pagare dogana, IVA e spese del corriere, non comprese nel totale">🛃 ${paese}: possibili dogana e IVA</span>` : "";
+};
 async function mostraOfferte() {
   // Solo prodotti veri: le segnalazioni delle email di Subito vanno nel conteggio giornaliero qui sotto
   let q = db.from("annunci").select("*").or(`tipo.is.null,tipo.neq.${AVVISO}`).order("trovato_il", { ascending: false }).limit(1000);
@@ -437,6 +447,7 @@ async function mostraOfferte() {
           ${a.stato !== "comprato" ? `<button class="b p" data-az="comprato">✅ L'ho comprato</button>` : ""}
           ${a.stato !== "scartato" ? `<button class="b" data-az="scartato">✕ Scarta</button>` : ""}
           ${a.stato !== "nuovo" ? `<button class="b" data-az="nuovo">↺ Rimetti da valutare</button>` : ""}
+          ${boxDogana(a)}
           ${boxArea(a)}
         </div>
       </div>`).join("")}`;
