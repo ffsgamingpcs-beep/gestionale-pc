@@ -6,7 +6,7 @@
 // Corpo: { ricerca_id, min?, max?, parole?: string[], escludi?: string[] }
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
-  type Bundle, chiaveTitolo, daEbay, escluso, type Impostazioni, perRicambi, type Ricerca, riconosciBundle, sogliaScarto, troppoVecchio, valuta, varianteGiusta,
+  type Bundle, chiaveTitolo, daEbay, escluso, type Impostazioni, fuoriEuropa, perRicambi, type Ricerca, riconosciBundle, sogliaScarto, troppoVecchio, valuta, varianteGiusta,
 } from "../_shared/filtri.ts";
 import { corrisponde } from "../ricevi-email/estrai.ts";
 
@@ -110,7 +110,7 @@ Deno.serve(async (req) => {
       const items = dati.itemSummaries ?? [];
       for (const grezzo of items) {
         visti.add(String(grezzo.itemId));
-        if (perRicambi(grezzo) || !corrisponde(grezzo.title ?? "", q)) continue;
+        if (perRicambi(grezzo) || fuoriEuropa(grezzo) || !corrisponde(grezzo.title ?? "", q)) continue;
         trovati++;
         // inserzioni con varianti: si legge il gruppo e si tiene la variante giusta
         let it = grezzo;

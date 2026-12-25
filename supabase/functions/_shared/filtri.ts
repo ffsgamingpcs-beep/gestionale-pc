@@ -76,6 +76,19 @@ export function perRicambi(it: any): boolean {
   return /ricambi|non funzionante|for parts|not working|defekt|pour pi[eè]ces|para piezas|no funciona/i.test(String(it?.condition ?? ""));
 }
 
+/** Francesco (25/12/2026): solo oggetti che si trovano in Europa (continente, compresi Regno Unito e Svizzera).
+ *  Stati Uniti, Cina, Hong Kong, Giappone e il resto del mondo si scartano. Senza paese l'annuncio resta. */
+const PAESI_EUROPA = new Set([
+  "AD", "AL", "AT", "BA", "BE", "BG", "BY", "CH", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FO", "FR", "GB", "GG", "GI", "GR",
+  "HR", "HU", "IE", "IM", "IS", "IT", "JE", "LI", "LT", "LU", "LV", "MC", "MD", "ME", "MK", "MT", "NL", "NO", "PL", "PT", "RO",
+  "RS", "SE", "SI", "SK", "SM", "UA", "VA", "XK",
+]);
+// deno-lint-ignore no-explicit-any
+export function fuoriEuropa(it: any): boolean {
+  const paese = String(it?.itemLocation?.country ?? "").toUpperCase();
+  return paese !== "" && !PAESI_EUROPA.has(paese);
+}
+
 /** Converte un risultato della Browse API di eBay nel nostro formato. */
 // deno-lint-ignore no-explicit-any
 export function daEbay(it: any): Annuncio {

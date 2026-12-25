@@ -6,7 +6,7 @@
 // SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY sono forniti da Supabase.
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
-  type Bundle, chiaveTitolo, daEbay, escluso, type Impostazioni, perRicambi, type Ricerca, riconosciBundle, troppoVecchio, valuta, varianteGiusta,
+  type Bundle, chiaveTitolo, daEbay, escluso, type Impostazioni, fuoriEuropa, perRicambi, type Ricerca, riconosciBundle, troppoVecchio, valuta, varianteGiusta,
 } from "../_shared/filtri.ts";
 import { corrisponde } from "../ricevi-email/estrai.ts";
 
@@ -44,7 +44,7 @@ async function cercaEbay(token: string, r: Ricerca, aste: boolean, limite: numbe
   const res = await fetch(url, { headers: intestazioni(token) });
   if (!res.ok) throw new Error(`ricerca '${r.nome}'${aste ? " (aste)" : ""}: ${res.status}`);
   // niente pezzi "per ricambi o non funzionanti"; i dati grezzi servono per le varianti
-  return ((await res.json()).itemSummaries ?? []).filter((it: unknown) => !perRicambi(it));
+  return ((await res.json()).itemSummaries ?? []).filter((it: unknown) => !perRicambi(it) && !fuoriEuropa(it));
 }
 
 // Inserzioni con varianti (es. SSD 1/2/4 TB): la ricerca mostra il prezzo della più economica,
@@ -105,7 +105,7 @@ async function aggiornaAste(
     if (!res.ok) { errori.push(`aggiorna asta: ${res.status}`); continue; }
     const it = await res.json();
     const a = daEbay(it);
-    if ((perRicambi(it) || !valuta(a, r, imp)) && !protetta) {
+    if ((perRicambi(it) || fuoriEuropa(it) || !valuta(a, r, imp)) && !protetta) {
       // l'offerta ha superato il tuo prezzo massimo
       await db.from("annunci").delete().eq("fonte", "ebay").eq("id_esterno", salvata.id_esterno);
       continue;
@@ -140,7 +140,7 @@ async function cercaBundle(token: string, q: string) {
   url.search = new URLSearchParams({ q, filter: filtri.join(","), sort: "newlyListed", limit: "100" }).toString();
   const res = await fetch(url, { headers: intestazioni(token) });
   if (!res.ok) throw new Error(`ricerca bundle: ${res.status}`);
-  return ((await res.json()).itemSummaries ?? []).filter((it: unknown) => !perRicambi(it));
+  return ((await res.json()).itemSummaries ?? []).filter((it: unknown) => !perRicambi(it) && !fuoriEuropa(it));
 }
 
 /** Riga di un bundle. Con tutti i pezzi riconosciuti (affidabile) si tiene solo se costa meno della somma dei riferimenti
