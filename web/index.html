@@ -1266,7 +1266,7 @@ function mostraCerca() {
         <button class="b" id="csAggiungi">➕ Aggiungi questo componente</button>
       </div>
       <div class="filtri" id="csRapidi" style="gap:6px">
-        <span class="meta" title="Un gruppo alla volta: premerne uno sostituisce la lista qui sotto, ripremerlo la svuota">Cerca tutti (uno alla volta):</span>
+        <span class="meta" title="Puoi accenderne più di uno: ognuno aggiunge i suoi componenti alla lista qui sotto, ripremerlo li toglie">Cerca tutti:</span>
         ${Object.entries(RAPIDI_CERCA).map(([k, [nome]]) => `<button class="b" data-rapido="${k}">${nome}</button>`).join("")}
       </div>
       <div class="filtri">
@@ -1382,12 +1382,12 @@ function mostraCerca() {
     if (eraAutomatico) $("#csMax").value = maxRicerca(r);
     aggiorna();
   };
-  // un solo gruppo rapido alla volta (Francesco, 25/12): premerne uno sostituisce la lista, ripremerlo la svuota
+  // gruppi rapidi (Francesco, 25/12): se ne possono accendere più insieme; acceso = tutti i suoi componenti sono in lista,
+  // premerlo spento li aggiunge, premerlo acceso toglie solo i suoi
   const idsRapido = (k) => ricerche.filter(RAPIDI_CERCA[k][1]).filter((r) => r.mercato_attivo !== false).map((r) => r.id);
   segnaRapido = () => el.querySelectorAll("[data-rapido]").forEach((b) => {
     const ids = idsRapido(b.dataset.rapido);
-    const attivo = ids.length && lista.length === ids.length && lista.every((v) => ids.includes(v.ricercaId));
-    b.classList.toggle("p", !!attivo);
+    b.classList.toggle("p", ids.length > 0 && ids.every((id) => lista.some((v) => v.ricercaId === id)));
   });
   el.querySelectorAll("[data-rapido]").forEach((b) => b.onclick = () => {
     const [nome, prova] = RAPIDI_CERCA[b.dataset.rapido];
@@ -1395,10 +1395,12 @@ function mostraCerca() {
     const l = tutti.filter((r) => r.mercato_attivo !== false);
     if (!tutti.length) return alert(`Nessun componente tra "${nome}".`);
     if (!l.length) return alert("Sono tutti in pausa 🚫: spuntali uno per uno nel menu se vuoi cercarli lo stesso.");
-    const eraAttivo = b.classList.contains("p");
-    lista = [];
-    if (eraAttivo) { salvaLista(); disegnaLista(); aggiorna(); $("#csEsito").textContent = `Tolti: ${nome}.`; return; }
-    metteInLista(l);
+    if (b.classList.contains("p")) {
+      const ids = l.map((r) => r.id);
+      lista = lista.filter((v) => !ids.includes(v.ricercaId)); salvaLista(); disegnaLista(); aggiorna();
+      $("#csEsito").textContent = `Tolti: ${nome} (${lista.length} in lista).`; return;
+    }
+    metteInLista(l, { scorri: false });
   });
   $("#csAggiungi").onclick = () => {
     const p = leggi(), r = ricercaScelta();
