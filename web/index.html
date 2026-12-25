@@ -1265,6 +1265,10 @@ function mostraCerca() {
         </select>
         <button class="b" id="csAggiungi">➕ Aggiungi questo componente</button>
       </div>
+      <div class="filtri" id="csRapidi" style="gap:6px">
+        <span class="meta" title="Un gruppo alla volta: premerne uno sostituisce la lista qui sotto, ripremerlo la svuota">Cerca tutti (uno alla volta):</span>
+        ${Object.entries(RAPIDI_CERCA).map(([k, [nome]]) => `<button class="b" data-rapido="${k}">${nome}</button>`).join("")}
+      </div>
       <div class="filtri">
         <span class="meta">Siti:</span>
         <label><input type="checkbox" id="csSubito" checked> Subito</label>
@@ -1329,6 +1333,7 @@ function mostraCerca() {
     corpo.innerHTML = `<div style="columns:240px;column-gap:16px">${perGruppo(ricerche).map(([g, l]) => `<div style="break-inside:avoid;margin-bottom:8px">${casellaCategoria("cs", g, l, inLista)}
       ${l.map((r) => `<label style="display:block"><input type="checkbox" data-cs-comp="${r.id}" ${inLista(r) ? "checked" : ""}> ${esc(r.nome)}${r.mercato_attivo === false ? " 🚫" : ""}</label>`).join("")}</div>`).join("")}</div>`;
     segnaParziali(corpo);
+    segnaRapido();
     const togli = (ids) => { lista = lista.filter((v) => !ids.includes(v.ricercaId)); salvaLista(); disegnaLista(); aggiorna(); };
     corpo.querySelectorAll("[data-cs-comp]").forEach((c) => c.onchange = () => {
       const r = ricerche.find((x) => x.id === Number(c.dataset.csComp));
@@ -1377,6 +1382,24 @@ function mostraCerca() {
     if (eraAutomatico) $("#csMax").value = maxRicerca(r);
     aggiorna();
   };
+  // un solo gruppo rapido alla volta (Francesco, 25/12): premerne uno sostituisce la lista, ripremerlo la svuota
+  const idsRapido = (k) => ricerche.filter(RAPIDI_CERCA[k][1]).filter((r) => r.mercato_attivo !== false).map((r) => r.id);
+  segnaRapido = () => el.querySelectorAll("[data-rapido]").forEach((b) => {
+    const ids = idsRapido(b.dataset.rapido);
+    const attivo = ids.length && lista.length === ids.length && lista.every((v) => ids.includes(v.ricercaId));
+    b.classList.toggle("p", !!attivo);
+  });
+  el.querySelectorAll("[data-rapido]").forEach((b) => b.onclick = () => {
+    const [nome, prova] = RAPIDI_CERCA[b.dataset.rapido];
+    const tutti = ricerche.filter(prova);
+    const l = tutti.filter((r) => r.mercato_attivo !== false);
+    if (!tutti.length) return alert(`Nessun componente tra "${nome}".`);
+    if (!l.length) return alert("Sono tutti in pausa 🚫: spuntali uno per uno nel menu se vuoi cercarli lo stesso.");
+    const eraAttivo = b.classList.contains("p");
+    lista = [];
+    if (eraAttivo) { salvaLista(); disegnaLista(); aggiorna(); $("#csEsito").textContent = `Tolti: ${nome}.`; return; }
+    metteInLista(l);
+  });
   $("#csAggiungi").onclick = () => {
     const p = leggi(), r = ricercaScelta();
     if (!p.parole.trim()) return alert("Scrivi cosa cercare.");
@@ -1515,6 +1538,26 @@ function mostraCerca() {
 // l'ha riconosciuto, altrimenti per parole (es. "ram ddr4" vale per tutte le RAM DDR4).
 let consigliChiuso = false; // riquadro richiuso
 let subitoDal = localStorage.getItem("subitoDal") || "mercato"; // mercato | semi | 7
+// Pulsanti rapidi della ricerca semi manuale (Francesco, 25/12): aggiungono alla lista tutti i componenti del gruppo (non quelli in pausa)
+function socketRicerca(r) {
+  const s = modelli.find((m) => m.id === r.modello_id)?.socket;
+  if (s) return s.toUpperCase();
+  const t = `${r.nome} ${r.query ?? ""}`.toLowerCase();
+  return /\b(a320|b350|b450|x370|x470|b550|a520|x570)\b/.test(t) ? "AM4" : /\b(a620|b650e?|x670e?|b850|x870e?)\b/.test(t) ? "AM5" : null;
+}
+const RAPIDI_CERCA = {
+  nvidia: ["🎮 Schede video NVIDIA", (r) => gruppoRicerca(r) === "Schede video" && sottogruppo(r) === "NVIDIA"],
+  amdgpu: ["🎮 Schede video AMD", (r) => gruppoRicerca(r) === "Schede video" && sottogruppo(r) === "AMD"],
+  intel: ["🧠 Processori Intel", (r) => gruppoRicerca(r) === "Processori" && sottogruppo(r) === "Intel"],
+  amdcpu: ["🧠 Processori AMD", (r) => gruppoRicerca(r) === "Processori" && sottogruppo(r) === "AMD"],
+  am4: ["🧩 Schede madri AM4", (r) => r.categoria === "scheda_madre" && socketRicerca(r) === "AM4"],
+  am5: ["🧩 Schede madri AM5", (r) => r.categoria === "scheda_madre" && socketRicerca(r) === "AM5"],
+  ram: ["💾 RAM DDR4 e DDR5", (r) => ["RAM DDR4 desktop", "RAM DDR5 desktop"].includes(gruppoRicerca(r))],
+  ssd: ["💽 SSD", (r) => r.categoria === "ssd"],
+  psu: ["🔌 Alimentatori", (r) => r.categoria === "alimentatore"],
+  case: ["🗄️ Case", (r) => r.categoria === "case"],
+};
+let segnaRapido = () => {}; // impostata da mostraCerca: evidenzia il pulsante rapido che corrisponde alla lista
 let metteInLista = null; // impostata da mostraCerca: aggiunge alla lista della richiesta questi componenti
 const compatto = (x) => String(x ?? "").toLowerCase().replace(/[\s.\-_()|,]/g, "");
 function componentiDiRicercaSubito(nome) {
